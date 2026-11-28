@@ -20,6 +20,12 @@
   // cars parked = count at the surge − the morning floor; a later show whose cars only start leaving more than
   // 65 min after the surge is taken out (its own wave comes later); one ending sooner stays in the queue.
   const QUEUE = { a: -8.6, parked: 0.0317, out15: 0.138, half: 17.5, apart: 65 };
+  // Before the surge: 30 min before a show's scheduled end, cars still parked say more than the schedule does.
+  // minutes from scheduled end to clear = A + P·(count − floor) + S·[우리금융아트홀]. Chosen and fitted on 2025-01~06
+  // (68 nights), tested once on 2025-07~12 (21 nights): inside ±17.5 min 12/21 vs 8/21 for end + lag + venue range,
+  // mean error 20.6 vs 27.7 min, >30 min off 5 vs 9. Same gain at 0/15/45 min before the end. Coefficients below
+  // are refit on all 89 nights (leave-one-out 49/89 vs 40/89; nights with two big shows ending together 18/35 vs 10/35).
+  const PRE = { a: 30.1, parked: 0.0444, small: -16.6, half: 17.5, lead: 30 };
   const DEFAULT_FLOOR = 1040; // API count around 05:00 with the lots empty (2026-11-24 02:00 probe: 1,038)
   const VENUE_WAVES = [
     { match: /KSPO/, name: 'KSPO DOME', cars: 666, lag: 40 },
@@ -361,6 +367,25 @@
     return unknown ? null : false;
   }
   // The show behind a surge: the latest one ending between 150 min before and 15 min after it.
+  // The show whose audience sets the clear time: of the shows ending next (within 30 min of the first to end, kept for
+  // 60 min after its end while its cars wait to leave), the last big-hall one (a small hall only when nothing bigger
+  // ends then). Same choice as the backtest's ending show.
+  function preTarget(shows, t) {
+    const next = shows.filter(x => x.start && x.end && x.start <= t && x.end >= t - 60 * MIN).sort((a, b) => a.end - b.end);
+    if (!next.length) return null;
+    const group = next.filter(x => x.end <= next[0].end + 30 * MIN);
+    const big = group.filter(x => !/우리금융/.test(x.plc || ''));
+    return (big.length ? big : group).sort((a, b) => b.end - a.end)[0];
+  }
+  function preEstimate(samples, shows, t, floor = activeFloor) {
+    const show = preTarget(shows, t);
+    if (!show || floor === null || t < show.end - PRE.lead * MIN) return null;
+    const at = sampleAt(samples, show.end - PRE.lead * MIN) || (t < show.end ? samples.at(-1) : null);
+    if (!at) return null;
+    const parked = Math.max(0, at[1] - floor);
+    const minutes = PRE.a + PRE.parked * parked + (/우리금융/.test(show.plc || '') ? PRE.small : 0);
+    return { show, at: at[0], parked, from: show.end + Math.round(minutes - PRE.half) * MIN, to: show.end + Math.round(minutes + PRE.half) * MIN };
+  }
   function exitRange(shows, onset) {
     const show = shows.filter(x => x.end && x.end >= onset - 150 * MIN && x.end <= onset + 15 * MIN)
       .sort((a, b) => b.end - a.end)[0];
@@ -457,6 +482,15 @@
     if (review.firstRange) out.firstRange = { at: hm(review.firstRange.minute), range: review.firstRange.text };
     if (review.recommendation !== null) out.confirmed = hm(review.recommendation);
     if (review.cleared !== null) out.cleared = hm(review.cleared);
+    const fl = Number.isFinite(doc.floor) ? doc.floor : DEFAULT_FLOOR;
+    for (const sample of samples) {
+      const pre = preEstimate(samples.filter(x => x[0] <= sample[0]), showsForDay(doc.shows || [], day), sample[0], fl);
+      const key = pre && hm((pre.show.end - base) / MIN);
+      if (review.onset !== null && sample[0] >= base + review.onset * MIN) break; // only what was said before the surge
+      if (pre && sampleAt(samples, pre.show.end - PRE.lead * MIN) && !(out.preRanges || []).some(x => x.end === key))
+        (out.preRanges ||= []).push({ at: hm((pre.at - base) / MIN), show: pre.show.title, end: key,
+          parked: pre.parked, range: clock(pre.from) + '~' + clock(pre.to) });
+    }
     return out;
   }
   // Before the show: when each audience should start leaving and the range it should clear in, from the
@@ -587,6 +621,12 @@
       shows.filter(show => show.start && show.start <= t).map(show => show.end).filter(end => end && end < t + 4 * 60 * MIN);
     const end = ends.length ? Math.max(...ends) : null;
     const guessed = (selectedShow ? [selectedShow] : shows).some(show => show.end === end && show.endDefault);
+    const pre = !selectedShow && end && t < end ? preEstimate(samples, shows, t) : null;
+    if (pre)
+      return result('show', '공연 중', '공연 끝나고 출차가 몰려요', '예상 출발 범위', clock(pre.from) + '~' + clock(pre.to),
+        `${pre.show.title.length > 18 ? pre.show.title.slice(0, 18) + '…' : pre.show.title} ${clock(pre.show.end)} 종료 예정`,
+        `종료 30분 전 주차장에 남은 차 약 ${comma(Math.round(pre.parked / 10) * 10)}대로 계산했어요. ` +
+        '2025년 하반기 공연 밤 21일 중 12일이 이 범위 안에 풀렸어요(일정만 볼 때 8일). 출차가 시작되면 실제 흐름으로 다시 계산해요.');
     if (end && t < end)
       return result('show', '공연 중', '공연이 진행 중이에요', '예상 종료', (guessed ? '약 ' : '') + clock(end), '',
         guessed ? '러닝타임이 공개되지 않아 보통 공연 길이로 종료 시각을 추정했어요. 실제 출차 흐름을 보고 바로 고쳐 안내해요.' :

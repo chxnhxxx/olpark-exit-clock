@@ -117,11 +117,21 @@ def night_log(day, shows, samples):
 
 
 def log_decisions(log, now, verdict):
-    """Keep each decision the first time it appears, stamped with the wall-clock minute it was made."""
+    """Keep each decision the first time it appears, stamped with the wall-clock time it was made.
+    Returns True when a new pre-surge range was added, so the caller can put it on record right away."""
+    stamp = f"{now:%Y-%m-%d %H:%M}"  # full date: a run after midnight must not look earlier than 20:32
     for key in ("onset", "firstRange", "confirmed", "cleared"):
         if key in verdict and key not in log:
-            log[key] = {"value": verdict[key], "loggedAt": f"{now:%H:%M}"}
+            log[key] = {"value": verdict[key], "loggedAt": stamp}
             print(f"{now:%H:%M} 판단 기록 {key}: {verdict[key]}")
+    added = False
+    for item in verdict.get("preRanges", []):
+        key = f"preRange {item['end']}"
+        if key not in log:
+            log[key] = {"value": item, "loggedAt": stamp}
+            print(f"{now:%H:%M} 종료 전 예보 {item['end']} 종료: {item['range']}")
+            added = True
+    return added
 
 
 def save_forecast(day, shows):
@@ -260,7 +270,8 @@ def main():
             tail.append([int(t.timestamp() * 1000), samples[m]])
             if m % 2 == 0:
                 push_live(tail)
-            log_decisions(decisions, t, night_log(day, shows, {**known, **samples}))
+            if log_decisions(decisions, t, night_log(day, shows, {**known, **samples})) and os.environ.get("GITHUB_ACTIONS") == "true":
+                merge_and_push(day, shows, samples, decisions)  # commit the pre-surge forecast before the surge
         except Exception as e:
             errors += 1
             print(f"{t:%H:%M} 실패 {type(e).__name__}")

@@ -126,3 +126,14 @@ class EnrichmentTests(unittest.TestCase):
 if __name__ == "__main__":
     with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}), contextlib.redirect_stdout(io.StringIO()):
         unittest.main()
+
+
+class DecisionLogTest(unittest.TestCase):
+    def test_pre_range_logged_once_with_full_date(self):
+        log = {}
+        now = recorder.dt.datetime(2026, 11, 29, 18, 40, tzinfo=recorder.KST)
+        item = {"at": "18:40", "end": "19:10", "range": "20:30~21:05"}
+        self.assertTrue(recorder.log_decisions(log, now, {"preRanges": [item]}))
+        self.assertEqual(log["preRange 19:10"]["loggedAt"], "2026-11-29 18:40")
+        self.assertFalse(recorder.log_decisions(log, now, {"preRanges": [item], "onset": "19:52"}))
+        self.assertEqual(log["onset"]["loggedAt"], "2026-11-29 18:40")
