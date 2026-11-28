@@ -55,6 +55,8 @@ async function start({ time, seed = [], rows = [], parking = 1000, record, recor
     async advance(iso) { now = Date.parse(iso); api.refresh(); await settle(); },
   };
 }
+// The screen always answers with a time or "지금", never a waiting/checking state.
+const timed = d => /^(\d\d:\d\d(~\d\d:\d\d)?|지금)$/.test(d.big);
 function show(day, tm, ndTm = '120분') {
   return { evtSeq: 1, title: '밤 공연', plc: 'KSPO DOME', beginDt: day, endDt: day, tm, ndTm };
 }
@@ -65,7 +67,8 @@ function show(day, tm, ndTm = '120분') {
   assert.equal(empty.state().decision.big, '지금');
   // a show just ended and nothing observed yet: brief check only
   const fresh = await start({ time: '2026-11-27T21:00:00+09:00', rows: [show('2026-11-27', '19:00')] });
-  assert.equal(fresh.state().decision.tone, 'wait');
+  assert(timed(fresh.state().decision));
+  assert.match(fresh.state().decision.big, /~/);
   // the recorder's live feed fills the last minutes, so a fresh screen decides at once
   const seeded = await start({ time: '2026-11-27T21:30:00+09:00', rows: [show('2026-11-27', '19:00')], parking: 1945,
     feed: Array.from({ length: 6 }, (_, i) => [i - 6, 2035 - i * 15]) });
@@ -92,11 +95,12 @@ function show(day, tm, ndTm = '120분') {
   // no anchor (feed without it): don't say "now" right after a big show
   const blind = await start({ time: '2026-11-29T19:26:00+09:00', parking: 2690, rows: [show('2026-11-29', '17:00', '130분')], feed: recent });
   assert.equal(blind.state().decision.head, '곧 출차가 몰려요');
-  assert.equal(blind.state().decision.big, '확인 중');
+  assert(timed(blind.state().decision));
+  assert.notEqual(blind.state().decision.big, '지금');
   // weekend afternoon: small-hall matinee ends while the evening big-show audience arrives → no exit range
   const arrive = await start({ time: '2026-11-29T15:30:00+09:00', seed: Array.from({ length: 35 }, (_, i) => [i - 35, 2400 + i * 9]), parking: 2730,
     rows: [{ ...show('2026-11-29', '14:00'), plc: '올림픽공원 우리금융아트홀' }, { ...show('2026-11-29', '17:00', '130분'), evtSeq: 2, title: '저녁 공연' }] });
-  assert.equal(arrive.state().decision.lab, '예상 종료');
+  assert.equal(arrive.state().decision.big, '16:25~16:55');  // schedule range for the small hall, not the arriving cars
   // day/evening turnover: the ended big show's audience gets the turnover notice, selected or not
   const turnRows = [show('2026-12-05', '16:00'), { ...show('2026-12-05', '18:00'), evtSeq: 2, title: '저녁 공연', plc: '올림픽홀' }];
   const turn = await start({ time: '2026-12-05T18:10:00+09:00', seed: flat, parking: 2700, rows: turnRows });
@@ -138,13 +142,14 @@ function show(day, tm, ndTm = '120분') {
   // opened right after a show ended: no big "지금" until it has watched for 30 min
   const late = await start({ time: '2026-11-27T21:20:00+09:00',
     seed: [[-6, 2000], [-5, 1990], [-4, 1980], [-3, 1970], [-2, 1960], [-1, 1950]], parking: 1945, rows: [show('2026-11-27', '19:00')] });
-  assert.equal(late.state().decision.big, '확인 중');
+  assert.match(late.state().decision.big, /^\d\d:\d\d~\d\d:\d\d$/);
   assert.match(late.state().decision.tip, /남아 있어요/);
   // matinee ended and the evening crowd is arriving: net drop stays low, but don't say "now"
   const turnover = await start({ time: '2026-11-27T16:50:00+09:00',
     seed: Array.from({ length: 40 }, (_, i) => [i - 40, 3000 - i * 4]), parking: 2840,
     rows: [show('2026-11-27', '14:00'), { ...show('2026-11-27', '18:00'), evtSeq: 2, title: '저녁 공연', plc: '올림픽홀' }] });
-  assert.equal(turnover.state().decision.big, '확인 중');
+  assert(timed(turnover.state().decision));
+  assert.notEqual(turnover.state().decision.big, '지금');
   assert.equal(turnover.state().decision.chip, '공연 교대 시간');
   const matinee = await start({ time: '2026-11-27T22:05:00+09:00',
     seed: [[-5, 1060], [-4, 1048], [-3, 1036], [-2, 1024], [-1, 1012]], rows: [show('2026-11-27', '15:00')] });
@@ -153,7 +158,7 @@ function show(day, tm, ndTm = '120분') {
   assert.equal(ready.state().rate, 12);
   const six = await start({ time: '2026-11-27T21:00:00+09:00', seed: [[-6, 1200]], rows: [show('2026-11-27', '19:00')] });
   assert.equal(six.state().drop, null);
-  assert.equal(six.state().decision.tone, 'wait');
+  assert(timed(six.state().decision));
   const night = await start({ time: '2026-12-31T23:59:00+09:00',
     seed: [[-5, 1000], [-4, 1000], [-3, 1000], [-2, 1000], [-1, 1000]],
     rows: [show('2026-12-31', '23:00')] });
@@ -161,14 +166,15 @@ function show(day, tm, ndTm = '120분') {
   await night.advance('2027-01-01T00:01:00+09:00');
   assert.equal(night.state().shows.length, 1);
   assert.equal(night.state().selectedShow.title, '밤 공연');
-  assert.equal(night.state().decision.big, '01:00');
+  assert.equal(night.state().decision.big, '02:10~02:45');
   assert.equal(night.state().decision.tone, 'show');
   const afterMidnight = await start({ time: '2027-01-01T00:05:00+09:00',
     seed: [[-5, 1000], [-4, 1000], [-3, 1000], [-2, 1000], [-1, 1000]],
     rows: [show('2026-12-31', '23:00')] });
-  assert.equal(afterMidnight.state().decision.big, '01:00');
+  assert.equal(afterMidnight.state().decision.big, '02:10~02:45');
   const offline = await start({ time: '2026-11-27T21:00:00+09:00', parking: null });
   assert.equal(offline.state().decision.tone, 'stale');
+  assert(timed(offline.state().decision));
   const samples = [
     ...Array.from({ length: 30 }, (_, i) => [1140 + i, 1000]),
     ...Array.from({ length: 11 }, (_, i) => [1200 + i, 500]),
@@ -176,7 +182,7 @@ function show(day, tm, ndTm = '120분') {
   const replay = await start({ time: '2026-11-28T12:00:00+09:00',
     record: { samples, shows: [show('2026-11-27', '18:00')] } });
   await replay.api.replay(1190, '2026-11-27');
-  assert.equal(replay.state().decision.tone, 'wait');
+  assert(timed(replay.state().decision));
   assert.equal(replay.state().drop, null);
   assert.equal(replay.state().review.points.length, 41);
   assert.equal(replay.state().record.first, 1140);
@@ -217,7 +223,7 @@ function show(day, tm, ndTm = '120분') {
   const pre = await start({ time: '2026-11-29T12:00:00+09:00', record: { samples: night28.samples, shows: night28.shows, floor: night28.floor } });
   await pre.api.replay(undefined, '2026-11-28');
   pre.api.seek(19 * 60 + 30);
-  assert.equal(pre.state().decision.lab, '예상 종료');
+  assert.equal(pre.state().decision.big, '21:20~21:55');  // before the 30-min point: the schedule range saved at 13:00
   pre.api.seek(19 * 60 + 50);
   assert.equal(pre.state().decision.lab, '예상 출발 범위');
   assert.equal(pre.state().decision.big, '21:26~22:26');

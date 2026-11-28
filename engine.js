@@ -394,6 +394,18 @@
     const minutes = PRE.a + PRE.parked * parked + (/우리금융/.test(show.plc || '') ? PRE.small : 0);
     return { show, at: at[0], parked, from: show.end + Math.round(minutes - PRE.early) * MIN, to: show.end + Math.round(minutes + PRE.late) * MIN };
   }
+  // Schedule-only range (the same as the forecast saved at 13:00): scheduled end + venue delay + venue range.
+  // Used whenever live data can't give one yet, so the screen always shows a time instead of "checking".
+  function schedRange(shows, t, only = null) {
+    const ranges = (only ? [only] : shows).filter(x => x.start && x.end && x.start <= t && x.end <= t + 4 * 60 * MIN).map(show => {
+      const wave = VENUE_WAVES.find(w => w.match.test(show.plc || '')) || OTHER_WAVE, surge = show.end + wave.lag * MIN;
+      const r = exitRange([show], surge);
+      return { show, from: surge + r.from * MIN, to: surge + r.to * MIN };
+    }).filter(r => r.to > t).sort((a, b) => a.show.end - b.show.end);
+    if (!ranges.length) return null;
+    const big = ranges.filter(r => !/우리금융/.test(r.show.plc || '')), pool = big.length ? big : ranges;
+    return pool.filter(r => r.show.end <= pool[0].show.end + 30 * MIN).sort((a, b) => b.show.end - a.show.end)[0];
+  }
   function exitRange(shows, onset) {
     const show = shows.filter(x => x.end && x.end >= onset - 150 * MIN && x.end <= onset + 15 * MIN)
       .sort((a, b) => b.end - a.end)[0];
@@ -570,18 +582,32 @@
   function decide(samples, t, shows, selectedShow, d, onset, isReplay = demo) {
     const result = (tone, chip, head, lab, big, after, tip, go = null, alarm = false) =>
       ({ tone, chip, head, lab, big, after, tip, go, alarm, wait: alarm });
+    const short = title => title.length > 18 ? title.slice(0, 18) + '…' : title;
+    const SCHED_TIP = '공연 일정의 종료 시각과 2025년 공연장별 출차 범위로 계산했어요. 실제 흐름이 보이면 바로 고쳐 안내해요.';
+    const scheduled = (r, tone, chip, head, tip) => r.to - t <= 5 * MIN
+      ? result(tone, chip, head, '추천 출발', '지금', `${short(r.show.title)} ${clock(r.show.end)} 종료`, tip, t)
+      : result(tone, chip, head, '예상 출발 범위', clock(Math.max(r.from, t)) + '~' + clock(r.to),
+        `${short(r.show.title)} ${clock(r.show.end)} 종료${t < r.show.end ? ' 예정' : ''}`, tip);
     if (!isReplay && ((lastOk && t - lastOk > 5 * MIN) || (!lastOk && liveErr)))
-      return result('stale', '연결 지연', '주차 정보를 기다리고 있어요', '', '', '', '기관 연결을 다시 시도하거나 공연 기록을 볼 수 있어요.');
+    {
+      const r = schedRange(shows, t, selectedShow);
+      return r ? scheduled(r, 'stale', '연결 지연', '일정으로 먼저 안내해요', '기관 주차 정보 연결이 늦어 ' + SCHED_TIP)
+        : result('stale', '연결 지연', '출차가 몰리는 시간이 아니에요', '추천 출발', '지금', '',
+          '지금 끝나는 공연이 없어 출차가 몰리지 않아요. 기관 주차 정보 연결은 다시 시도하고 있어요.', t);
+    }
     const noShowDay = !isReplay && !shows.length && scheduleDay === dayKey(t);
     // Away from any show's exit window there is nothing to wait for: answer from the schedule right away.
     const quiet = d === null && (isReplay ? shows.length > 0 : scheduleDay === dayKey(t)) && nearShow(shows, t) === false;
     if (d === null && !quiet) {
       const left = Math.max(1, Math.ceil(5 - (samples.length ? t - samples[0][0] : 0) / MIN));
       if (noShowDay)
-        return result('wait', '공연 없음', '오늘은 공원 안 공연이 없어요', '', '', '',
-          `공연이 없어 출차가 몰릴 일은 적어요. 주차 흐름은 약 ${left}분 뒤부터 확인해 알려 드려요.`);
-      return result('wait', '관측 중', '출차 흐름을 확인하고 있어요', '', '', '',
-        `주차 대수를 1분마다 받아 5분 변화를 계산해요. 약 ${left}분 뒤부터 안내해요. 화면을 오래 닫아 두면 처음부터 다시 모아요.`);
+        return result('calm', '공연 없음', '출차가 몰리지 않아요, 바로 출발하셔도 돼요', '추천 출발', '지금', '',
+          `오늘 공원 안 공연이 없어 출차가 몰릴 일은 적어요. 주차 흐름은 약 ${left}분 뒤부터 함께 확인해요.`, t);
+      const r = schedRange(shows, t, selectedShow);
+      if (r) return scheduled(r, 'soon', '일정 기준', '공연 끝나고 출차가 몰려요',
+        SCHED_TIP + ` 주차 흐름은 약 ${left}분 뒤부터 함께 확인해요.`);
+      return result('calm', '평소 수준', '출차가 몰리지 않아요, 바로 출발하셔도 돼요', '추천 출발', '지금', '',
+        `지금 끝나는 공연이 없어 출차가 몰리지 않아요. 주차 흐름은 약 ${left}분 뒤부터 함께 확인해요.`, t);
     }
     const scheduleKnown = isReplay ? shows.length > 0 : scheduleDay === dayKey(t);
     // Only a one-off blip is hidden; a sustained exit (two back-to-back 5-min drops of 60+, or 300+ in 30 min)
@@ -641,7 +667,8 @@
     const turned = (selectedShow ? [selectedShow] : shows).filter(show => show.end && show.end <= t && t <= show.end + 90 * MIN &&
       /KSPO|올림픽홀|핸드볼|티켓링크/.test(show.plc || '') && shows.some(x => x !== show && x.start && x.start > show.end - 60 * MIN && x.start <= show.end + 180 * MIN));
     if (turned.length)
-      return result('soon', '공연 교대 시간', '출구는 실제로 더 붐빌 수 있어요', '추천 출발', '확인 중', '',
+      return scheduled(schedRange(shows, t, turned[0]) || { show: turned[0], from: t, to: turned[0].end + 60 * MIN },
+        'soon', '공연 교대 시간', '출구는 실제로 더 붐빌 수 있어요',
         '낮 공연이 끝나고 다음 공연 관객이 들어오는 시간이라, 주차 대수 합계로는 나가는 차가 덜 보여요. ' +
         '2025년 이런 날 12일 중 4일은 출구로 5분에 70~100대가 나가는데도 감소폭이 혼잡 기준에 못 미쳤어요. ' +
         '공연 종료 뒤 약 1시간은 출구가 붐빌 수 있어요.');
@@ -653,6 +680,9 @@
         `${pre.show.title.length > 18 ? pre.show.title.slice(0, 18) + '…' : pre.show.title} ${clock(pre.show.end)} 종료${t < pre.show.end ? ' 예정' : ''}`,
         `종료 30분 전 주차장에 남은 차 약 ${comma(Math.round(pre.parked / 10) * 10)}대로 계산했어요. ` +
         '공연이 실제로 언제 끝날지 몰라 범위를 넓게 잡았어요. 2025년 시험에서 10번 중 약 7번 이 범위 안에 풀렸어요. 출차가 시작되면 실제 흐름으로 범위를 좁혀요.');
+    const planned = end && t < end ? schedRange(shows, t, selectedShow) : null;
+    if (planned)
+      return scheduled(planned, 'show', '공연 중', '공연 끝나고 출차가 몰려요', SCHED_TIP);
     if (end && t < end)
       return result('show', '공연 중', '공연이 진행 중이에요', '예상 종료', (guessed ? '약 ' : '') + clock(end), '',
         guessed ? '러닝타임이 공개되지 않아 보통 공연 길이로 종료 시각을 추정했어요. 실제 출차 흐름을 보고 바로 고쳐 안내해요.' :
@@ -664,15 +694,15 @@
       // Opened mid-exit: a surge before the screen was on can't be seen, so don't say "now" until 30 min of watching.
       const watched = samples.length ? (t - samples[0][0]) / MIN : 0;
       const parked = activeFloor === null || !samples.length ? null : samples.at(-1)[1] - activeFloor;
-      if (watched < 30 && t >= end)
-        return result('soon', '흐름 확인 중', '출차 흐름을 확인하고 있어요', '추천 출발', '확인 중', '',
-          (parked !== null && parked >= 300 ? `주차장에 아직 약 ${comma(Math.round(parked / 10) * 10)}대가 남아 있어요. ` : '') +
-          '화면을 켜기 전에 출차가 시작됐을 수 있어 바로 출발을 권하지 않아요. 몇 분만 지켜보면 알려 드려요.');
+      const sr = schedRange(shows, t, selectedShow);
+      if (watched < 30 && t >= end && sr)
+        return scheduled(sr, 'soon', '공연 종료 후', '곧 출차가 몰릴 수 있어요',
+          (parked !== null && parked >= 300 ? `주차장에 아직 약 ${comma(Math.round(parked / 10) * 10)}대가 남아 있어요. ` : '') + SCHED_TIP);
       // A big hall ended but its range can't be computed (no count from 30 min before): don't say "now" yet.
       const bigEnded = (selectedShow ? [selectedShow] : shows).find(show => show.end === end && /KSPO|올림픽홀|핸드볼|티켓링크/.test(show.plc || ''));
-      if (bigEnded && t <= end + PRE.hold * MIN)
-        return result('soon', '공연 종료 후', '곧 출차가 몰려요', '추천 출발', '확인 중', '',
-          '큰 공연은 끝나고 40~60분 뒤에 출차가 몰려요(2025년 기록). 아직 몰리기 전이라 지금 나가도 되지만, 곧 막힐 수 있어요. 출차가 시작되면 바로 범위를 알려 드려요.');
+      if (bigEnded && t <= end + PRE.hold * MIN && sr)
+        return scheduled(sr, 'soon', '공연 종료 후', '곧 출차가 몰려요',
+          '큰 공연은 끝나고 40~60분 뒤에 출차가 몰려요(2025년 기록). ' + SCHED_TIP);
       return result('soon', '공연 종료 후', '지금은 출차가 많지 않아요', '추천 출발', '지금', '공연 종료 후 집중 구간',
         '아직 대량 출차 신호가 없어 지금 나가면 막히지 않아요. 공연이 끝난 지 얼마 안 돼 곧 몰릴 수 있어요.', t);
     }
