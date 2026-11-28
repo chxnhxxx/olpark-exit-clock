@@ -594,7 +594,9 @@
     const result = (tone, chip, head, lab, big, after, tip, go = null, alarm = false, extra = {}) =>
       ({ tone, chip, head, lab, big, after, tip, go, alarm, wait: alarm, basis: '', ...extra });
     const short = title => title.length > 18 ? title.slice(0, 18) + '…' : title;
-    const away = to => to - t > 60 * MIN ? '1시간 넘게 남았어요' : '약 ' + Math.max(1, Math.ceil((to - t) / MIN)) + '분 안';
+    const mins = x => Math.max(1, Math.ceil((x - t) / MIN));
+    // Under a range: how long until it opens (or, once open, until it ends); under a single time: how long until then.
+    const away = (to, from = null) => from !== null && from - t > 5 * MIN ? '약 ' + mins(from) + '분 뒤부터' : '약 ' + mins(to) + '분 ' + (from !== null ? '안에 풀려요' : '뒤');
     // Which show(s) a range is for. Several shows ending together: say so instead of naming only the last one.
     const forShows = (show, ending) => {
       if (selectedShow) return `${short(show.title)} ${clock(show.end)} 종료${t < show.end ? ' 예정' : ''}`;
@@ -666,10 +668,10 @@
           (useEarly ? ' · ' + forShows(early.show, true) : '');
         const from = Math.max(onset + range.from * MIN, t + (crowded ? 5 : 3) * MIN), to = onset + range.to * MIN;
         const ranged = to - from >= 5 * MIN;
-        const head = crowded ? (from - t > 30 * MIN ? '출구가 붐벼요, 이 시간에 출발하세요' : '조금 쉬었다 출발하세요') : '출차 흐름이 잦아들고 있어요';
+        const head = crowded ? (from - t > 30 * MIN ? '이 시간에 출발하세요' : '조금 쉬었다 출발하세요') : '출차 흐름이 잦아들고 있어요';
         if (ranged)
           return result(crowded ? 'jam' : 'easing', crowded ? '혼잡' : '풀리는 중', head, '예상 출발 범위',
-            clock(from) + '~' + clock(to), away(to),
+            clock(from) + '~' + clock(to), away(to, from),
             (queue ? '' : crowded ? '주차 대수가 빠르게 줄고 있어요. ' : '줄이 풀리고 있어요. ') +
               range.note + (shows.some(x => x.festival) ? ' 축제는 무대별로 끝나 출차가 여러 번 올 수 있어요.' : ''),
             go, true, { range: [from, to], basis, kind, parked: queue?.parked ?? early?.parked ?? null });

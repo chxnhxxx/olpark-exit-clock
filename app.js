@@ -325,7 +325,7 @@
     else $('goTime').textContent = d.big || '—';
     $('goTime').parentNode.classList.toggle('range-time', !!range);
     $('goTime').parentNode.classList.toggle('text-time', !d.big || !(approx || /^\d/.test(d.big)));
-    $('remaining').hidden = !d.after || !/^(약|1시간)/.test(d.after);
+    $('remaining').hidden = !d.after || !/^약/.test(d.after);
     $('basis').hidden = !d.basis;
     $('basis').textContent = d.basis || '';
     noteChange(s, d);
