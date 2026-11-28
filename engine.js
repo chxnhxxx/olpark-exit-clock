@@ -15,17 +15,18 @@
     { match: /우리금융/, from: 15, to: 45, note: '2025년 우리금융아트홀 공연 밤 25일 중 19일이 이 범위 안에 풀렸어요.' },
   ];
   const SHARED_RANGE = { from: 30, to: 65, note: '2025년 저녁 공연 98일 중 50일이 이 범위 안에 풀렸어요.' };
+  // Month-by-month test on 2025 (fit on earlier months, predict the next; 69 nights): inside ±17.5 min 44/69 vs 27/69
+  // for a fixed 45 min, mean error 18.7 vs 24.8 min. (Older figure, rule chosen on the same nights:
   // Queue estimate, fitted on the 2025 backtest (98 show nights, leave-one-out: inside ±17.5 min 71/98 vs 62/98
   // for the ranges above, mean error 13.9 vs 20.4 min). minutes to clear = A + P·cars parked + O·first-15-min outflow.
   // cars parked = count at the surge − the morning floor; a later show whose cars only start leaving more than
   // 65 min after the surge is taken out (its own wave comes later); one ending sooner stays in the queue.
   const QUEUE = { a: -8.6, parked: 0.0317, out15: 0.138, half: 17.5, apart: 65 };
-  // Before the surge: 30 min before a show's scheduled end, cars still parked say more than the schedule does.
-  // minutes from scheduled end to clear = A + P·(count − floor) + S·[우리금융아트홀]. Chosen and fitted on 2025-01~06
-  // (68 nights), tested once on 2025-07~12 (21 nights): inside ±17.5 min 12/21 vs 8/21 for end + lag + venue range,
-  // mean error 20.6 vs 27.7 min, >30 min off 5 vs 9. Same gain at 0/15/45 min before the end. Coefficients below
-  // are refit on all 89 nights (leave-one-out 49/89 vs 40/89; nights with two big shows ending together 18/35 vs 10/35).
-  const PRE = { a: 30.1, parked: 0.0444, small: -16.6, half: 17.5, lead: 30 };
+  // Before the surge: 30 min before a show's scheduled end, cars still parked say a little more than the schedule.
+  // minutes from scheduled end to clear = A + P·(count − floor) + S·[우리금융아트홀]. Month-by-month test on 2025
+  // (fit on earlier months, predict the next; 49 nights): mean error 28.9 vs 34.6 min for venue medians. Most of the
+  // error is when the show really ends, so the range is wide and longer on the late side: −25 to +35 min held 34/49.
+  const PRE = { a: 30.1, parked: 0.0444, small: -16.6, early: 25, late: 35, lead: 30 };
   const DEFAULT_FLOOR = 1040; // API count around 05:00 with the lots empty (2026-11-24 02:00 probe: 1,038)
   const VENUE_WAVES = [
     { match: /KSPO/, name: 'KSPO DOME', cars: 666, lag: 40 },
@@ -384,7 +385,7 @@
     if (!at) return null;
     const parked = Math.max(0, at[1] - floor);
     const minutes = PRE.a + PRE.parked * parked + (/우리금융/.test(show.plc || '') ? PRE.small : 0);
-    return { show, at: at[0], parked, from: show.end + Math.round(minutes - PRE.half) * MIN, to: show.end + Math.round(minutes + PRE.half) * MIN };
+    return { show, at: at[0], parked, from: show.end + Math.round(minutes - PRE.early) * MIN, to: show.end + Math.round(minutes + PRE.late) * MIN };
   }
   function exitRange(shows, onset) {
     const show = shows.filter(x => x.end && x.end >= onset - 150 * MIN && x.end <= onset + 15 * MIN)
@@ -626,7 +627,7 @@
       return result('show', '공연 중', '공연 끝나고 출차가 몰려요', '예상 출발 범위', clock(pre.from) + '~' + clock(pre.to),
         `${pre.show.title.length > 18 ? pre.show.title.slice(0, 18) + '…' : pre.show.title} ${clock(pre.show.end)} 종료 예정`,
         `종료 30분 전 주차장에 남은 차 약 ${comma(Math.round(pre.parked / 10) * 10)}대로 계산했어요. ` +
-        '2025년 하반기 공연 밤 21일 중 12일이 이 범위 안에 풀렸어요(일정만 볼 때 8일). 출차가 시작되면 실제 흐름으로 다시 계산해요.');
+        '공연이 실제로 언제 끝날지 몰라 범위를 넓게 잡았어요. 2025년 시험에서 10번 중 약 7번 이 범위 안에 풀렸어요. 출차가 시작되면 실제 흐름으로 범위를 좁혀요.');
     if (end && t < end)
       return result('show', '공연 중', '공연이 진행 중이에요', '예상 종료', (guessed ? '약 ' : '') + clock(end), '',
         guessed ? '러닝타임이 공개되지 않아 보통 공연 길이로 종료 시각을 추정했어요. 실제 출차 흐름을 보고 바로 고쳐 안내해요.' :
