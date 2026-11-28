@@ -378,9 +378,12 @@
     const big = group.filter(x => !/우리금융/.test(x.plc || ''));
     return (big.length ? big : group).sort((a, b) => b.end - a.end)[0];
   }
-  function preEstimate(samples, shows, t, floor = activeFloor) {
-    const show = preTarget(shows, t);
+  function preEstimate(samples, shows, t, floor = activeFloor, only = null) {
+    const show = only ? (only.start && only.end && only.start <= t && only.end >= t - 60 * MIN ? only : null) : preTarget(shows, t);
     if (!show || floor === null || t < show.end - PRE.lead * MIN) return null;
+    // A small hall ending while a big show's audience is still arriving: the parked cars are not its audience.
+    if (/우리금융/.test(show.plc || '') && shows.some(x => x !== show && !/우리금융/.test(x.plc || '') && x.start &&
+      x.start > show.end - 180 * MIN && x.start <= show.end + 180 * MIN)) return null;
     const at = sampleAt(samples, show.end - PRE.lead * MIN) || (t < show.end ? samples.at(-1) : null);
     if (!at) return null;
     const parked = Math.max(0, at[1] - floor);
@@ -590,12 +593,18 @@
       const below = previous !== null && previous < SURGE && d < SURGE;
       const settled = below && (d < CALM || (t >= go && d < SURGE * 0.6) || t >= go + 5 * MIN);
       if (d >= SURGE || (!settled && (isReplay || liveGo !== onset))) {
-        const crowded = d >= SURGE;
+        const crowded = d >= SURGE || t < onset + 15 * MIN;
         if (t >= go - (crowded ? 2 : 0) * MIN) go = t + (crowded ? 5 : 3) * MIN;
         if (crowded && !isReplay) liveGo = null;
         // First estimate is a range: half of 2025 show nights (50/98) eased 30–65 min after the surge began.
         const queue = t >= onset + 15 * MIN ? queueEstimate(samples, shows, onset) : null;
-        const range = queue ? { from: (queue.from - onset) / MIN, to: (queue.to - onset) / MIN, note: queue.note } : exitRange(shows, onset);
+        // Until the queue estimate (15 min in), keep the range shown before the surge instead of switching to a
+        // narrower fixed one. 2025 month-by-month: 42/62 nights inside vs 39/62 for 30–65 min (mostly from the width).
+        const early = queue ? null : preEstimate(samples, selectedShow ? [selectedShow] : shows, t, activeFloor, selectedShow);
+        const range = queue ? { from: (queue.from - onset) / MIN, to: (queue.to - onset) / MIN, note: queue.note }
+          : early && early.to > t + 10 * MIN ? { from: (early.from - onset) / MIN, to: (early.to - onset) / MIN,
+            note: `공연 종료 30분 전 남은 차 약 ${comma(Math.round(early.parked / 10) * 10)}대로 낸 범위예요. 출차 15분 뒤 실제 출차량으로 좁혀요.` }
+          : exitRange(shows, onset);
         const from = Math.max(onset + range.from * MIN, t + (crowded ? 5 : 3) * MIN), to = onset + range.to * MIN;
         const ranged = to - from >= 5 * MIN;
         const head = crowded ? '조금 쉬었다 출발하세요' : '출차 흐름이 잦아들고 있어요';
@@ -622,10 +631,22 @@
       shows.filter(show => show.start && show.start <= t).map(show => show.end).filter(end => end && end < t + 4 * 60 * MIN);
     const end = ends.length ? Math.max(...ends) : null;
     const guessed = (selectedShow ? [selectedShow] : shows).some(show => show.end === end && show.endDefault);
-    const pre = !selectedShow && end && t < end ? preEstimate(samples, shows, t) : null;
-    if (pre)
-      return result('show', '공연 중', '공연 끝나고 출차가 몰려요', '예상 출발 범위', clock(pre.from) + '~' + clock(pre.to),
-        `${pre.show.title.length > 18 ? pre.show.title.slice(0, 18) + '…' : pre.show.title} ${clock(pre.show.end)} 종료 예정`,
+    // Turnover: a big-venue show has ended and another show starts within 3 h. Incoming evening cars hide the exits
+    // in the net count (2025: 4 of 12 such days never reached the surge level while gates let out 70–100 cars per 5 min).
+    // Checked before "show in progress" so the audience of the ended show is not told the other show's end time.
+    const turned = (selectedShow ? [selectedShow] : shows).filter(show => show.end && show.end <= t && t <= show.end + 90 * MIN &&
+      /KSPO|올림픽홀|핸드볼|티켓링크/.test(show.plc || '') && shows.some(x => x !== show && x.start && x.start > show.end - 60 * MIN && x.start <= show.end + 180 * MIN));
+    if (turned.length)
+      return result('soon', '공연 교대 시간', '출구는 실제로 더 붐빌 수 있어요', '추천 출발', '확인 중', '',
+        '낮 공연이 끝나고 다음 공연 관객이 들어오는 시간이라, 주차 대수 합계로는 나가는 차가 덜 보여요. ' +
+        '2025년 이런 날 12일 중 4일은 출구로 5분에 70~100대가 나가는데도 감소폭이 혼잡 기준에 못 미쳤어요. ' +
+        '공연 종료 뒤 약 1시간은 출구가 붐빌 수 있어요.');
+    const pre = end ? preEstimate(samples, shows, t, activeFloor, selectedShow) : null;
+    // A big hall's cars start leaving 40+ min after its end: keep the range until the surge instead of saying "now".
+    if (pre && (t < pre.show.end || (t <= pre.show.end + 60 * MIN && !/우리금융/.test(pre.show.plc || ''))))
+      return result(t < pre.show.end ? 'show' : 'soon', t < pre.show.end ? '공연 중' : '공연 종료 후',
+        t < pre.show.end ? '공연 끝나고 출차가 몰려요' : '곧 출차가 몰려요', '예상 출발 범위', clock(Math.max(pre.from, t)) + '~' + clock(pre.to),
+        `${pre.show.title.length > 18 ? pre.show.title.slice(0, 18) + '…' : pre.show.title} ${clock(pre.show.end)} 종료${t < pre.show.end ? ' 예정' : ''}`,
         `종료 30분 전 주차장에 남은 차 약 ${comma(Math.round(pre.parked / 10) * 10)}대로 계산했어요. ` +
         '공연이 실제로 언제 끝날지 몰라 범위를 넓게 잡았어요. 2025년 시험에서 10번 중 약 7번 이 범위 안에 풀렸어요. 출차가 시작되면 실제 흐름으로 범위를 좁혀요.');
     if (end && t < end)
@@ -643,16 +664,6 @@
         return result('soon', '흐름 확인 중', '출차 흐름을 확인하고 있어요', '추천 출발', '확인 중', '',
           (parked !== null && parked >= 300 ? `주차장에 아직 약 ${comma(Math.round(parked / 10) * 10)}대가 남아 있어요. ` : '') +
           '화면을 켜기 전에 출차가 시작됐을 수 있어 바로 출발을 권하지 않아요. 몇 분만 지켜보면 알려 드려요.');
-      // Turnover: a big-venue show has ended and another show starts within 3 h. Incoming evening cars hide the exits
-      // in the net count (2025: 4 of 12 such days never reached the surge level while gates let out 70–100 cars per 5 min).
-      const ended = shows.find(show => show.end === end);
-      const turnover = !selectedShow && ended && /KSPO|올림픽홀|핸드볼|티켓링크/.test(ended.plc || '') &&
-        shows.some(show => show !== ended && show.start && show.start > end - 60 * MIN && show.start <= end + 180 * MIN);
-      if (turnover && t <= end + 90 * MIN)
-        return result('soon', '공연 교대 시간', '출구는 실제로 더 붐빌 수 있어요', '추천 출발', '확인 중', '',
-          '낮 공연이 끝나고 다음 공연 관객이 들어오는 시간이라, 주차 대수 합계로는 나가는 차가 덜 보여요. ' +
-          '2025년 이런 날 12일 중 4일은 출구로 5분에 70~100대가 나가는데도 감소폭이 혼잡 기준에 못 미쳤어요. ' +
-          '공연 종료 뒤 약 1시간은 출구가 붐빌 수 있어요.');
       return result('soon', '공연 종료 후', '지금은 출차가 많지 않아요', '추천 출발', '지금', '공연 종료 후 집중 구간',
         '아직 대량 출차 신호가 없어 지금 나가면 막히지 않아요. 공연이 끝난 지 얼마 안 돼 곧 몰릴 수 있어요.', t);
     }

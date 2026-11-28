@@ -74,6 +74,23 @@ function show(day, tm, ndTm = '120분') {
     rows: [{ ...show('2026-11-28', '15:00'), plc: '올림픽공원 우리금융아트홀' }, { ...show('2026-11-28', '18:00'), evtSeq: 2, title: '저녁 공연' }] });
   assert.equal(smallEnd.state().decision.chip, '공연 전');
   assert.equal(smallEnd.state().decision.big, '지금');
+  // big show just ended, no later show, surge not yet: keep the range instead of "go now"
+  const flat = Array.from({ length: 45 }, (_, i) => [i - 45, 2700 + (i % 3)]);
+  const after = await start({ time: '2026-11-29T19:22:00+09:00', seed: flat, parking: 2700, rows: [show('2026-11-29', '17:00', '130분')] });
+  assert.equal(after.state().decision.lab, '예상 출발 범위');
+  assert.equal(after.state().decision.chip, '공연 종료 후');
+  assert.notEqual(after.state().decision.big, '지금');
+  // weekend afternoon: small-hall matinee ends while the evening big-show audience arrives → no exit range
+  const arrive = await start({ time: '2026-11-29T15:30:00+09:00', seed: Array.from({ length: 35 }, (_, i) => [i - 35, 2400 + i * 9]), parking: 2730,
+    rows: [{ ...show('2026-11-29', '14:00'), plc: '올림픽공원 우리금융아트홀' }, { ...show('2026-11-29', '17:00', '130분'), evtSeq: 2, title: '저녁 공연' }] });
+  assert.equal(arrive.state().decision.lab, '예상 종료');
+  // day/evening turnover: the ended big show's audience gets the turnover notice, selected or not
+  const turnRows = [show('2026-12-05', '16:00'), { ...show('2026-12-05', '18:00'), evtSeq: 2, title: '저녁 공연', plc: '올림픽홀' }];
+  const turn = await start({ time: '2026-12-05T18:10:00+09:00', seed: flat, parking: 2700, rows: turnRows });
+  assert.equal(turn.state().decision.chip, '공연 교대 시간');
+  turn.api.selectShow(turn.api.showKey(turn.state().shows.find(x => x.plc === 'KSPO DOME')));
+  await settle();
+  assert.equal(turn.state().decision.chip, '공연 교대 시간');
   const morning = await start({ time: '2026-11-27T04:45:00+09:00', rows: [show('2026-11-27', '19:00')] });
   assert.equal(morning.state().decision.big, '지금');
   const ready = await start({ time: '2026-11-27T21:00:00+09:00',
@@ -171,7 +188,7 @@ function show(day, tm, ndTm = '120분') {
   const wave = await start({ time: '2026-11-28T12:00:00+09:00', record: { samples: night27.samples, shows: night27.shows } });
   await wave.api.replay(undefined, '2026-11-27');
   assert.equal(wave.state().review.recommendation, 22 * 60 + 39);
-  assert.equal(wave.state().review.firstRange.text, '21:57~22:32');
+  assert.equal(wave.state().review.firstRange.text, '22:41~23:41');
   // after 15 min the range comes from the queue model; the 올림픽홀 crowd (ending later) is left out
   wave.api.seek(21 * 60 + 42);
   assert.equal(wave.state().decision.big, '22:18~22:53');
@@ -180,7 +197,7 @@ function show(day, tm, ndTm = '120분') {
   // cleared = backtest rule: 5-min windows from the surge (21:27), two in a row under 25
   assert.equal(wave.state().review.cleared, 22 * 60 + 42);
   assert.deepEqual(JSON.parse(JSON.stringify(wave.api.nightLog(night27, '2026-11-27'))),
-    { onset: '21:27', firstRange: { at: '21:27', range: '21:57~22:32' }, confirmed: '22:39', cleared: '22:42',
+    { onset: '21:27', firstRange: { at: '21:27', range: '22:41~23:41' }, confirmed: '22:39', cleared: '22:42',
       preRanges: [{ at: '20:40', show: '[서울] 2026 조용필 & 위대한탄생 콘서트', end: '21:10', parked: 1928, range: '22:41~23:41' }] });
   // 30 min before the scheduled end the screen gives a range from the cars still parked (11/28: cleared 21:57)
   const night28 = JSON.parse(fs.readFileSync('records/2026-11-28.json', 'utf8'));
@@ -193,7 +210,7 @@ function show(day, tm, ndTm = '120분') {
   assert.equal(pre.state().decision.big, '21:26~22:26');
   pre.api.seek(20 * 60 + 25);  // 조용필 ended 20:10, small hall still on: keep the big-hall range
   assert.equal(pre.state().decision.big, '21:26~22:26');
-  assert.deepEqual(JSON.parse(JSON.stringify(pre.api.nightLog(night28, '2026-11-28'))).preRanges.map(x => x.range), ['17:44~18:44', '21:26~22:26']);
+  assert.deepEqual(JSON.parse(JSON.stringify(pre.api.nightLog(night28, '2026-11-28'))).preRanges.map(x => x.range), ['21:26~22:26']);
   for (let m = 23 * 60 + 22; m <= 23 * 60 + 35; m++) {
     wave.api.seek(m);
     assert.notEqual(wave.state().decision.tone, 'go', `second wave ${m}`);
