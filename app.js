@@ -60,7 +60,7 @@
     box.append(row);
   }
   function renderShows(s) {
-    const key = JSON.stringify([scope, venue, s.selectedShow, s.shows, s.schedulePending, s.schedErr]);
+    const key = JSON.stringify([scope, venue, s.selectedShow, s.shows, s.schedulePending, s.schedErr, s.selectedShow ? [s.decision.lab, s.decision.big] : null]);
     if (key === scheduleKey) return;
     scheduleKey = key;
     const selected = s.selectedShow;
@@ -71,7 +71,7 @@
     const source = s.demo ? '이 기록' : '오늘 일정';
     $('venueSelect').replaceChildren(new Option('공연장 전체', ''), ...options.map(name => new Option(name, name)));
     $('venueSelect').value = venue;
-    const placeholder = s.schedulePending ? '일정 확인 중' : atVenue.length ? '모든 회차' : '회차 없음';
+    const placeholder = s.schedulePending ? '불러오는 중…' : atVenue.length ? '모든 회차' : '회차 없음';
     $('showSelect').replaceChildren(new Option(placeholder, ''), ...atVenue.map(show =>
       new Option((show.start ? time(show.start) + '  ' : '') + show.title, clock.showKey(show))));
     $('showSelect').disabled = !atVenue.length;
@@ -84,10 +84,10 @@
     $('showCount').hidden = !rows.length;
     $('showCount').textContent = rows.length + '회';
     $('scheduleRetry').hidden = !s.schedErr;
-    $('scheduleHelp').hidden = !rows.some(show => show.end);
+    $('scheduleHelp').hidden = true; // the 2024 reference times differed from the main answer; kept only in the data notes
     if (!rows.length) {
       const empty = el('div', 'empty');
-      empty.append(el('b', '', s.schedulePending ? '일정을 확인하고 있어요' : s.schedErr ? '공연 일정을 받지 못했어요' : venue ? venue : '등록된 공연이 없어요'));
+      empty.append(el('b', '', s.schedulePending ? '공연 일정을 불러오는 중이에요' : s.schedErr ? '공연 일정을 받지 못했어요' : venue ? venue : '등록된 공연이 없어요'));
       empty.append(document.createTextNode(s.schedulePending ? '공연 일정이 도착하면 회차를 고를 수 있어요.' : s.schedErr ? '다시 확인하거나 공식 일정을 확인해 주세요.' : source + '에 ' + (venue ? '이 공연장의 ' : '') + '공연이 등록되어 있지 않아요.'));
       const button = el('button', 'text-action', '다른 날짜의 공연 찾기');
       button.onclick = () => window.parkCalendar.open(venue);
@@ -112,16 +112,16 @@
     if (selected) {
       const details = el('div','visit-detail');
       const reference = window.exitProfile.reference(selected);
-      details.append(el('span','detail-caption','과거 출차 참고 시간'), el('strong','',reference.label));
+      // Same answer as the main screen (no separate 2024 reference time on the card).
+      details.append(el('span','detail-caption', s.decision.lab || '출발 안내'), el('strong','', s.decision.big || '—'));
       const overlaps = shows.filter(other => other.end && selected.end && clock.showKey(other) !== clock.showKey(selected)
         && Math.abs(other.end - selected.end) < 60 * minute);
       if (selected.end && selected.endBasis && !selected.endDefault) {
-        details.append(el('p', '', '종료 예정 근거 · ' + selected.endBasis));
+        details.append(el('p', '', ((s.time ?? Date.now()) >= selected.end ? '종료 시각 근거 · ' : '종료 예정 근거 · ') + selected.endBasis));
       }
-      if (reference.detail) details.append(el('p','',reference.detail));
       if (overlaps.length) {
         const others = [...new Set(overlaps.map(show => venueName(show.plc)))].join(' · ');
-        details.append(el('p','',others + '의 다른 회차 종료 시각도 가까워요.'));
+        details.append(el('p','',others + ' 공연도 비슷한 때 끝나요.'));
       }
       list.append(details);
       if (/^\d+$/.test(String(selected.evtSeq || ''))) {
@@ -226,18 +226,18 @@
       add('13:00부터 마지막 관측까지 가장 긴 누락 ' + longest + '분 · 수집 예정 종료 다음 날 00:30');
     }
     const at = m => points.find(p => p.minute === m)?.drop;
-    const measure = m => at(m) == null ? '관측 부족' : at(m) + '대';
+    const measure = m => at(m) == null ? '기록 빠짐' : at(m) + '대';
     const markers = [];
     for (const show of shows) {
       for (const [label, time] of [['시작', show.start], [show.endDefault ? '종료 추정(러닝타임 미공개)' : '종료 예상', show.end]]) {
         if (Number.isFinite(time)) markers.push({minute:(time-base)/60000, label:show.plc + ' · ' + show.title + ' ' + label});
       }
     }
-    if (recommendation !== null) markers.push({minute:recommendation,label:'혼잡 감지 후 첫 출발 권장'});
+    if (recommendation !== null) markers.push({minute:recommendation,label:'첫 출발 안내'});
     const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
     svg.setAttribute('viewBox','0 0 600 130');
     svg.setAttribute('role','img');
-    svg.setAttribute('aria-label','13시부터 ' + stamp(end) + '까지 5분 순감소. 세로선은 공연 일정과 첫 권장 시각입니다.');
+    svg.setAttribute('aria-label','13시부터 ' + stamp(end) + '까지 5분 동안 줄어든 차. 세로선은 공연 일정과 첫 출발 안내 시각이에요.');
     const x = m => 6 + (m-780)/Math.max(1,end-780)*588;
     const valid = points.filter(p => p.drop !== null);
     const low = Math.min(0,...valid.map(p => p.drop)), high = Math.max(60,...valid.map(p => p.drop));
@@ -260,7 +260,7 @@
       path('M'+x(marker.minute)+' 5 V120',marker.minute === recommendation ? 'var(--green)' : 'var(--muted)',1.5,'2 3');
     }
     box.append(svg);
-    add('13:00 → ' + stamp(end) + ' · 실선은 5분 순감소, 가로 점선은 혼잡 기준 60대예요. 아래 시각을 누르면 해당 장면으로 이동해요.');
+    add('13:00 → ' + stamp(end) + ' · 실선은 5분 동안 줄어든 차, 가로 점선은 붐빔 기준(5분 60대)이에요. 아래 시각을 누르면 그 장면으로 가요.');
     const timeline = document.createElement('ol');
     for (const marker of markers.sort((a,b) => a.minute-b.minute)) {
       const li = document.createElement('li');
@@ -271,11 +271,29 @@
       li.append(button); timeline.append(li);
     }
     box.append(timeline);
-    if (recommendation === null) { add('관측 구간에서 혼잡 감지 후 출발 권장으로 바뀐 시점이 없어요.'); return; }
-    add('첫 권장 전후의 5분 순감소 · 5분 전 ' + measure(recommendation-5) + ' / 권장 시점 ' + measure(recommendation) + ' / 5분 뒤 ' + measure(recommendation+5));
+    if (recommendation === null) { add('이 기록에서는 출발 안내가 나온 시각이 없어요.'); return; }
+    add('첫 출발 안내 앞뒤 5분 동안 줄어든 차 · 5분 전 ' + measure(recommendation-5) + ' / 안내 때 ' + measure(recommendation) + ' / 5분 뒤 ' + measure(recommendation+5));
     const again = points.find(p => p.minute > recommendation && p.drop >= 60);
-    add(again ? '이후 혼잡 신호가 다시 관측된 시각 ' + stamp(again.minute) : '이후 유효한 관측값에서 혼잡 신호가 다시 나타나지 않았어요.');
-    add('권장 시각은 해당 분까지의 기록으로 재현했어요. 실제 차량별 대기시간은 측정하지 않아요.');
+    add(again ? '그 뒤 다시 붐빈 시각 ' + stamp(again.minute) : '그 뒤 다시 붐비지 않았어요.');
+    add('출발 안내 시각은 그 분까지의 기록만 보고 다시 계산했어요. 차마다 실제로 기다린 시간은 재지 않았어요.');
+  }
+  // When the departure range changes basis (schedule → parked cars → actual exits), say what changed and why, for 10 min.
+  let lastRange = null, changeMsg = null;
+  function noteChange(s, d) {
+    const scope = s.demo ? 'record:' + s.record.id : 'live', now = s.time;
+    if (lastRange && (lastRange.scope !== scope || now < lastRange.t || now - lastRange.t > 3 * 60000)) { lastRange = null; changeMsg = null; }
+    if (d.range && d.kind) {
+      if (lastRange && lastRange.kind !== d.kind && lastRange.text !== d.big) {
+        const cars = Number.isFinite(d.parked) ? String(Math.round(d.parked / 10) * 10).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : null;
+        const why = d.kind === 'parked' ? (cars ? `주차장에 남은 차 약 ${cars}대를 반영했어요` : '주차장에 남은 차를 반영했어요')
+          : d.kind === 'flow' ? '실제로 나간 차를 반영했어요' : d.kind === 'onset' ? '출차가 몰리기 시작해 다시 계산했어요' : '일정으로 다시 계산했어요';
+        changeMsg = { at: now, text: `범위를 고쳤어요 ${lastRange.text} → ${d.big} · ${why}` };
+      }
+      lastRange = { scope, t: now, kind: d.kind, text: d.big };
+    } else lastRange = null;
+    const visible = !!(changeMsg && d.range && now - changeMsg.at <= 10 * 60000);
+    $('changeNote').hidden = !visible;
+    $('changeNote').textContent = visible ? changeMsg.text : '';
   }
   function render(s) {
     const reconstructed = s.demo && s.record.kind === 'reconstruction';
@@ -304,13 +322,16 @@
     const range = /^(\d{1,2}:\d\d)~(\d{1,2}:\d\d)$/.exec(d.big || '');
     if (approx) $('goTime').replaceChildren(el('span', 'approx', '약'), approx[1]);
     else if (range) $('goTime').replaceChildren(range[1], el('span', 'range-sep', '~'), range[2]);
-    else $('goTime').textContent = d.big || '확인 중';
+    else $('goTime').textContent = d.big || '—';
     $('goTime').parentNode.classList.toggle('range-time', !!range);
     $('goTime').parentNode.classList.toggle('text-time', !d.big || !(approx || /^\d/.test(d.big)));
     $('remaining').hidden = !d.after || !/^약/.test(d.after);
+    $('basis').hidden = !d.basis;
+    $('basis').textContent = d.basis || '';
+    noteChange(s, d);
     $('remaining').textContent = d.after || '';
     $('heroTip').textContent = armed ? '출발 알림이 켜져 있어요. 이 화면을 켜 두세요.' : d.tip;
-    $('fresh').textContent = s.demo ? time(s.time) + ' 기록 기준' : s.lastOk ? time(s.lastOk) + ' 마지막 수신' + (s.liveErr ? ' · 연결 재시도 중' : '') : s.liveErr ? '기관 API 연결 지연' : '기관 데이터 수신 중';
+    $('fresh').textContent = s.demo ? time(s.time) + ' 기록 기준' : s.lastOk ? time(s.lastOk) + ' 업데이트' + (s.liveErr ? ' · 다시 연결하는 중' : '') : s.liveErr ? '주차 정보 연결이 늦어요' : '주차 정보 받는 중';
     $('alarm').hidden = s.demo || (!d.alarm && !armed);
     $('retry').hidden = s.demo || !s.liveErr && d.tone !== 'stale';
     $('demoMode').setAttribute('aria-pressed', String(s.demo));
@@ -342,7 +363,7 @@
     const change = s.observedChange;
     $('changeLabel').textContent = '최근 약 ' + (s.observedMinutes ?? 5) + '분 주차 대수 변화';
     $('rate').textContent = change === null ? '—' : String(Math.abs(change));
-    $('changeUnit').textContent = change === null ? '관측 중' : change === 0 ? '대 변화' : change < 0 ? '대 감소' : '대 증가';
+    $('changeUnit').textContent = change === null ? '5분 뒤부터 보여요' : change === 0 ? '대 · 변화 없음' : change < 0 ? '대 감소' : '대 증가';
     $('pastLabel').textContent = s.demo ? '기록 재현' : '관측값';
     $('forecastLegend').hidden = !s.forecast.length;
     $('chartNote').textContent = (reconstructed ? '받은 입출차 기록의 변화량을 재현했어요. 그래프 단위는 대/분이에요.' :

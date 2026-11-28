@@ -218,14 +218,14 @@
     } else {
       const cx = (left + right) / 2, cy = (top + bottom) / 2;
       segments.push(`<rect x="${cx - 74}" y="${cy - 18}" width="148" height="36" rx="12" fill="${color.panel}"/>`,
-        label(cx, cy + 5, '주차 기록을 기다리는 중', 'middle', color.ink, 600));
+        label(cx, cy + 5, '5분 뒤부터 그래프가 그려져요', 'middle', color.ink, 600));
     }
     segments.push('<g data-cursor visibility="hidden" pointer-events="none"></g>');
     svg.innerHTML = segments.join('');
     svg.setAttribute('role', ticks.length ? 'slider' : 'img');
     svg.setAttribute('aria-label', ticks.length
       ? `분당 출차 흐름. ${demo ? '공연 밤 기록' : '주차 관측값'} 및 예상. 좌우 방향키로 시각별 값을 확인하세요.`
-      : '주차 기록을 기다리는 중');
+      : '5분 뒤부터 그래프가 그려져요');
     if (ticks.length) {
       svg.setAttribute('tabindex', '0');
       svg.setAttribute('aria-valuemin', '1');
