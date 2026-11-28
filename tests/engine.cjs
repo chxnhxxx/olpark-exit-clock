@@ -94,13 +94,14 @@ function show(day, tm, ndTm = '120분') {
   assert.notEqual(opened.state().decision.big, '지금');
   // no anchor (feed without it): don't say "now" right after a big show
   const blind = await start({ time: '2026-11-29T19:26:00+09:00', parking: 2690, rows: [show('2026-11-29', '17:00', '130분')], feed: recent });
-  assert.equal(blind.state().decision.head, '곧 출차가 몰려요');
+  assert.equal(blind.state().decision.head, '출차가 몰리기 전이에요');
   assert(timed(blind.state().decision));
   assert.notEqual(blind.state().decision.big, '지금');
   // weekend afternoon: small-hall matinee ends while the evening big-show audience arrives → no exit range
   const arrive = await start({ time: '2026-11-29T15:30:00+09:00', seed: Array.from({ length: 35 }, (_, i) => [i - 35, 2400 + i * 9]), parking: 2730,
     rows: [{ ...show('2026-11-29', '14:00'), plc: '올림픽공원 우리금융아트홀' }, { ...show('2026-11-29', '17:00', '130분'), evtSeq: 2, title: '저녁 공연' }] });
-  assert.equal(arrive.state().decision.big, '16:25~16:55');  // schedule range for the small hall, not the arriving cars
+  assert.equal(arrive.state().decision.big, '지금');  // arriving crowd: no exit warning for a small hall's few cars
+  assert.equal(arrive.state().decision.chip, '공연 전');
   // day/evening turnover: the ended big show's audience gets the turnover notice, selected or not
   const turnRows = [show('2026-12-05', '16:00'), { ...show('2026-12-05', '18:00'), evtSeq: 2, title: '저녁 공연', plc: '올림픽홀' }];
   const turn = await start({ time: '2026-12-05T18:10:00+09:00', seed: flat, parking: 2700, rows: turnRows });
@@ -122,7 +123,7 @@ function show(day, tm, ndTm = '120분') {
     seed: [[-5, 1060], [-4, 1048], [-3, 1036], [-2, 1024], [-1, 1012]],
     rows: [{ ...show('2026-11-27', '19:00'), plc: '올림픽공원 우리금융아트홀' }] });
   assert.equal(hall.state().decision.big, '21:15~21:45');
-  assert.match(hall.state().decision.tip, /우리금융아트홀/);
+  assert.match(hall.state().decision.basis, /출차 시작 기준/);
   // no show ending near this time (e.g. a weekday 22:00 blip) → no congestion alert
   const blip = await start({ time: '2026-11-27T22:05:00+09:00',
     seed: [[-5, 1060], [-4, 1048], [-3, 1036], [-2, 1024], [-1, 1012]] });
@@ -212,7 +213,7 @@ function show(day, tm, ndTm = '120분') {
   wave.api.seek(21 * 60 + 42);
   assert.equal(wave.state().decision.big, '22:18~22:53');
   assert.match(wave.state().decision.tip, /남은 차 약 1,360대/);
-  assert.match(wave.state().decision.tip, /올림픽홀 공연 차량은 22:40 이후 따로/);
+  assert.match(wave.state().decision.tip, /올림픽홀 관객 차는 22:40 이후 따로/);
   // cleared = backtest rule: 5-min windows from the surge (21:27), two in a row under 25
   assert.equal(wave.state().review.cleared, 22 * 60 + 42);
   assert.deepEqual(JSON.parse(JSON.stringify(wave.api.nightLog(night27, '2026-11-27'))),

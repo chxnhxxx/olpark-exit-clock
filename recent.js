@@ -82,7 +82,7 @@
   function findLatest(months, time) {
     const today = kstDay(time);
     const ceiling = Date.parse(today + 'T00:00:00Z');
-    let next = Infinity;
+    let next = Infinity, fallback = null;
     for (const key of Object.keys(months).filter(k => /^\d{4}(?:0[1-9]|1[0-2])$/.test(k)).sort().reverse()) {
       if (!Array.isArray(months[key])) continue;
       const year = +key.slice(0, 4), month = +key.slice(4);
@@ -96,11 +96,15 @@
         for (const show of sessions) if (show.end > time) next = Math.min(next, show.end);
         if (ended.length) {
           ended.sort((a, b) => (b.end ?? b.start ?? 0) - (a.end ?? a.start ?? 0));
-          return { ended, next };
+          // Open on the latest night that has a measured record (big hall first); otherwise the latest night.
+          const big = list => [...list.filter(x => !/우리금융/.test(x.plc || '')), ...list.filter(x => /우리금융/.test(x.plc || ''))];
+          if (recordDays?.has(day)) return { ended: big(ended), next };
+          fallback ||= { ended, next: null };
+          if ((ceiling - d) / DAY > 31 || !recordDays?.size) return { ended: fallback.ended, next };
         }
       }
     }
-    return { ended: [], next };
+    return { ended: fallback?.ended || [], next };
   }
 
   function stageContent(show) {
@@ -109,7 +113,7 @@
     return [
       ['시작 30분 전', start ? clock(show.start - 30 * MIN) : '공연 전', '공연장 입장 전을 기준으로 잡은 장면이에요.'],
       ['공식 시작 시각', clock(show.start), start ? '공식 공연 일정에 안내된 시작 시각이에요.' : '공식 일정에 회차별 시작 시각이 공개되지 않았어요.'],
-      ['공연 종료 예정', end ? (show.endDefault ? '약 ' : '') + clock(show.end) : '시각 미공개', end ? (show.endDefault ? '러닝타임이 공개되지 않아 보통 공연 길이로 종료 시각을 추정했어요.' : (show.endBasis || '공식 공연 일정') + '을 기준으로 안내해요. 실제 종료 시각은 달라질 수 있어요.') : '공식 일정에 종료 시각을 계산할 정보가 없어, 다음 장면에서도 시각을 확인할 수 없어요.'],
+      ['공연 종료 예정', end ? (show.endDefault ? '약 ' : '') + clock(show.end) : '시각 미공개', end ? (show.endDefault ? '러닝타임이 공개되지 않아 보통 공연 길이로 종료 시각을 추정했어요.' : (show.endBasis || '공식 공연 일정') + '을 기준으로 안내해요. 실제 종료 시각은 달라질 수 있어요.') : '공식 일정에 종료 시각이 없어요.'],
       ['과거 출차 참고 시간', reference.label, reference.detail]
     ][stage];
   }
@@ -198,7 +202,7 @@
     pause();
     const status = q('.recent-loading'), retry = q('.recent-retry');
     status.hidden = false;
-    status.textContent = '최근 공연 일정을 찾고 있어요.';
+    status.textContent = '불러오는 중…';
     retry.hidden = true;
     try {
       const [{ months }] = await Promise.all([window.parkSchedule.load(), recordIndex()]);

@@ -106,7 +106,7 @@
     const timing = [];
     if (Number.isFinite(show.start)) timing.push(clock.format(show.start) + ' 시작');
     if (Number.isFinite(show.end)) timing.push(show.endDefault ? '약 ' + clock.format(show.end) + ' 종료 (추정)' : clock.format(show.end) + ' 종료 예상');
-    row.append(el('p', 'show-time', timing.join(' · ') || '회차 시각 미확인 · 공식 일정에서 확인하세요.'));
+    row.append(el('p', 'show-time', timing.join(' · ') || '시작 시각 미공개'));
     if (show.timeSource) row.append(el('p', 'show-source', '시작 시각 출처 · 공연예술통합전산망(KOPIS)'));
     const actions = el('div', 'calendar-actions');
     if (/^\d+$/.test(String(show.evtSeq))) {
@@ -166,7 +166,7 @@
     status.textContent = shortDate(day) + ' · 공연 ' + matches.length + '회차';
     for (const show of matches) results.append(renderShow(show, day));
     if (day < today()) {
-      const replay = el('p', 'calendar-record show-source', '이날 주차 실측 기록을 확인하는 중이에요.');
+      const replay = el('p', 'calendar-record show-source', '실측 기록을 불러오는 중이에요.');
       results.prepend(replay);
       loadRecordDays().then(days => {
         if (date.value !== day) return;
