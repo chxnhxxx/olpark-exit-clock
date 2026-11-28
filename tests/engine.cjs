@@ -9,7 +9,7 @@ const archive = fs.readFileSync('data2024.js', 'utf8');
 async function settle() {
   for (let i = 0; i < 12; i++) await new Promise(resolve => setImmediate(resolve));
 }
-async function start({ time, seed = [], rows = [], parking = 1000, record, records = {}, recordIndex, mainRecords = {}, search = '', feed = null }) {
+async function start({ time, seed = [], rows = [], parking = 1000, record, records = {}, recordIndex, mainRecords = {}, search = '', feed = null, anchors = [] }) {
   let now = Date.parse(time), state;
   const intervals = [], storage = new Map([['olpark_samples', JSON.stringify(seed.map(([m, v]) => [now + m * MIN, v]))]]);
   class Clock extends Date { static now() { return now; } }
@@ -25,7 +25,8 @@ async function start({ time, seed = [], rows = [], parking = 1000, record, recor
         const doc = mainRecords[url.slice(main.length)];
         return { ok: Boolean(doc), json: async () => doc };
       }
-      if (url.startsWith('https://api.github.com/')) return { ok: Boolean(feed), json: async () => ({ samples: feed.map(([m, v]) => [now + m * MIN, v]) }) };
+      if (url.startsWith('https://api.github.com/')) return { ok: Boolean(feed), json: async () => ({ samples: feed.map(([m, v]) => [now + m * MIN, v]),
+        anchors: anchors.map(([m, v]) => [now + m * MIN, v]) }) };
       if (url === 'records/index.json') return { ok: Boolean(recordIndex), json: async () => recordIndex };
       if (url.startsWith('records/')) {
         const doc = records[url.slice(8, -5)] ?? record;
@@ -80,6 +81,18 @@ function show(day, tm, ndTm = '120분') {
   assert.equal(after.state().decision.lab, '예상 출발 범위');
   assert.equal(after.state().decision.chip, '공연 종료 후');
   assert.notEqual(after.state().decision.big, '지금');
+  // opened only after the show ended: the recorder's 5-min anchors give the count 30 min before the end
+  const recent = Array.from({ length: 30 }, (_, i) => [i - 30, 2690 + (i % 2)]);
+  const opened = await start({ time: '2026-11-29T19:26:00+09:00', parking: 2690, rows: [show('2026-11-29', '17:00', '130分'.replace('分', '분'))],
+    feed: recent, anchors: [[-51, 2600], [-46, 2650], [-41, 2700]] });
+  assert.equal(opened.state().decision.lab, '예상 출발 범위');
+  // still no surge 65 min after the end: keep the range (2025: surge up to +66 min after the end)
+  await opened.advance('2026-11-29T20:15:00+09:00');
+  assert.notEqual(opened.state().decision.big, '지금');
+  // no anchor (feed without it): don't say "now" right after a big show
+  const blind = await start({ time: '2026-11-29T19:26:00+09:00', parking: 2690, rows: [show('2026-11-29', '17:00', '130분')], feed: recent });
+  assert.equal(blind.state().decision.head, '곧 출차가 몰려요');
+  assert.equal(blind.state().decision.big, '확인 중');
   // weekend afternoon: small-hall matinee ends while the evening big-show audience arrives → no exit range
   const arrive = await start({ time: '2026-11-29T15:30:00+09:00', seed: Array.from({ length: 35 }, (_, i) => [i - 35, 2400 + i * 9]), parking: 2730,
     rows: [{ ...show('2026-11-29', '14:00'), plc: '올림픽공원 우리금융아트홀' }, { ...show('2026-11-29', '17:00', '130분'), evtSeq: 2, title: '저녁 공연' }] });

@@ -61,7 +61,7 @@ LIVE_URL = "https://api.github.com/repos/{repo}/contents/live.json"
 _live_sha = {}
 
 
-def push_live(tail):
+def push_live(tail, anchors=()):
     """Publish the last 30 one-minute samples to the `live` branch so a freshly opened app can start at once.
     Only inside GitHub Actions with a token; any failure is ignored (the minute record is unaffected)."""
     token, repo = os.environ.get("GH_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
@@ -78,7 +78,7 @@ def push_live(tail):
                     _live_sha["sha"] = json.loads(r.read())["sha"]
             except Exception:
                 _live_sha["sha"] = None
-        body = json.dumps({"updated": int(time.time() * 1000), "samples": tail[-30:]}, separators=(",", ":"))
+        body = json.dumps({"updated": int(time.time() * 1000), "samples": tail[-30:], "anchors": list(anchors)}, separators=(",", ":"))
         data = {"message": "실시간 미리 채움", "branch": "live",
                 "content": base64.b64encode(body.encode()).decode()}
         if _live_sha.get("sha"):
@@ -168,6 +168,9 @@ def save_forecast(day, shows):
 
 
 def merge_and_push(day, shows, samples, decisions=None):
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        print("GitHub Actions 밖: 저장소에 쓰지 않음")
+        return
     path = pathlib.Path(f"records/{day.isoformat()}.json")
     for attempt in range(6):
         subprocess.run(["git", "fetch", "-q", "origin", "main"], check=True)
@@ -213,6 +216,9 @@ def merge_and_push(day, shows, samples, decisions=None):
 
 def save_floor(t):
     """Once each morning: the API count with the lots empty, used by the app as the queue floor."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        print("GitHub Actions 밖: 저장소에 쓰지 않음")
+        return
     count = fetch()
     path = pathlib.Path("records/floor.json")
     for attempt in range(6):
@@ -232,7 +238,7 @@ def save_floor(t):
             print(f"floor {count} saved")
             return
         time.sleep(5 + attempt * 5)
-    sys.exit("push failed")
+    print("바닥값 저장 실패: push")
 
 
 CHAIN_MAX = 330  # one job may run 6 h; leave room for checkout and push
@@ -242,7 +248,10 @@ WAIT_MAX = 300  # a morning run waits at most this long for 13:00, then hands ov
 def main():
     start = launched = now_kst()
     if 4 <= start.hour < 8:
-        save_floor(start)
+        try:  # a failed floor sample must not stop the wait for tonight's recording
+            save_floor(start)
+        except Exception as e:
+            print(f"바닥값 저장 실패 {type(e).__name__}")
     day = record_day(start)
     stop = dt.datetime.combine(day + dt.timedelta(days=1), dt.time(0, 31), KST)
     if start >= stop:
@@ -287,7 +296,11 @@ def main():
             samples[m] = fetch()
             tail.append([int(t.timestamp() * 1000), samples[m]])
             if m % 2 == 0:
-                push_live(tail)
+                # 5-minute values of the whole night so far: a screen opened after a show's end can still find
+                # the count 30 min before that end (the range shown before the surge)
+                midnight = dt.datetime.combine(day, dt.time(), KST).timestamp() * 1000
+                anchors = [[int(midnight + k * 60000), v] for k, v in sorted({**known, **samples}.items()) if k % 5 == 0]
+                push_live(tail, anchors)
             if log_decisions(decisions, t, night_log(day, shows, {**known, **samples})) and os.environ.get("GITHUB_ACTIONS") == "true":
                 merge_and_push(day, shows, samples, decisions)  # commit the pre-surge forecast before the surge
         except Exception as e:

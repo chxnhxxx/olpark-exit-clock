@@ -171,3 +171,13 @@ class DecisionLogTest(unittest.TestCase):
         self.assertEqual(log["preRange 19:10"]["loggedAt"], "2026-11-29 18:40")
         self.assertFalse(recorder.log_decisions(log, now, {"preRanges": [item], "onset": "19:52"}))
         self.assertEqual(log["onset"]["loggedAt"], "2026-11-29 18:40")
+
+
+class RepositorySafetyTest(unittest.TestCase):
+    def test_writers_never_touch_git_outside_actions(self):
+        self.assertNotEqual(os.environ.get("GITHUB_ACTIONS"), "true")
+        with mock.patch.object(recorder.subprocess, "run") as run, mock.patch.object(recorder, "fetch", return_value=1000):
+            recorder.merge_and_push(dt.date(2026, 11, 29), [], {800: 1000}, {})
+            recorder.save_floor(dt.datetime(2026, 11, 29, 5, tzinfo=recorder.KST))
+            recorder.save_forecast(dt.date(2026, 11, 29), [])
+            run.assert_not_called()

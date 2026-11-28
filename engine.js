@@ -26,7 +26,7 @@
   // minutes from scheduled end to clear = A + P·(count − floor) + S·[우리금융아트홀]. Month-by-month test on 2025
   // (fit on earlier months, predict the next; 49 nights): mean error 28.9 vs 34.6 min for venue medians. Most of the
   // error is when the show really ends, so the range is wide and longer on the late side: −25 to +35 min held 34/49.
-  const PRE = { a: 30.1, parked: 0.0444, small: -16.6, early: 25, late: 35, lead: 30 };
+  const PRE = { a: 30.1, parked: 0.0444, small: -16.6, early: 25, late: 35, lead: 30, hold: 90 };
   const DEFAULT_FLOOR = 1040; // API count around 05:00 with the lots empty (2026-11-24 02:00 probe: 1,038)
   const VENUE_WAVES = [
     { match: /KSPO/, name: 'KSPO DOME', cars: 666, lag: 40 },
@@ -61,6 +61,9 @@
   let player, generation = 0, polling = false, loadingShows = false;
   let lastOk = 0, liveErr = false, schedErr = false, scheduleDay = '', lastScheduleTry = 0;
   let liveShows = [], liveSamples = [], latestState, liveGo = null;
+  // 5-minute samples of tonight from the recorder (live.json `anchors`): lets a screen opened after a show's end
+  // still use the count 30 min before that end. Kept apart from liveSamples so 'how long watched' stays honest.
+  let feedAnchors = [];
   let selectionScope = '', selectedKey = null;
 
   function cached(key, fallback) {
@@ -372,19 +375,20 @@
   // 60 min after its end while its cars wait to leave), the last big-hall one (a small hall only when nothing bigger
   // ends then). Same choice as the backtest's ending show.
   function preTarget(shows, t) {
-    const next = shows.filter(x => x.start && x.end && x.start <= t && x.end >= t - 60 * MIN).sort((a, b) => a.end - b.end);
+    const next = shows.filter(x => x.start && x.end && x.start <= t && x.end >= t - PRE.hold * MIN).sort((a, b) => a.end - b.end);
     if (!next.length) return null;
     const group = next.filter(x => x.end <= next[0].end + 30 * MIN);
     const big = group.filter(x => !/우리금융/.test(x.plc || ''));
     return (big.length ? big : group).sort((a, b) => b.end - a.end)[0];
   }
   function preEstimate(samples, shows, t, floor = activeFloor, only = null) {
-    const show = only ? (only.start && only.end && only.start <= t && only.end >= t - 60 * MIN ? only : null) : preTarget(shows, t);
+    const show = only ? (only.start && only.end && only.start <= t && only.end >= t - PRE.hold * MIN ? only : null) : preTarget(shows, t);
     if (!show || floor === null || t < show.end - PRE.lead * MIN) return null;
     // A small hall ending while a big show's audience is still arriving: the parked cars are not its audience.
     if (/우리금융/.test(show.plc || '') && shows.some(x => x !== show && !/우리금융/.test(x.plc || '') && x.start &&
       x.start > show.end - 180 * MIN && x.start <= show.end + 180 * MIN)) return null;
-    const at = sampleAt(samples, show.end - PRE.lead * MIN) || (t < show.end ? samples.at(-1) : null);
+    const at = sampleAt(samples, show.end - PRE.lead * MIN) || (demo ? null : sampleAt(feedAnchors, show.end - PRE.lead * MIN)) ||
+      (t < show.end ? samples.at(-1) : null);
     if (!at) return null;
     const parked = Math.max(0, at[1] - floor);
     const minutes = PRE.a + PRE.parked * parked + (/우리금융/.test(show.plc || '') ? PRE.small : 0);
@@ -642,8 +646,8 @@
         '2025년 이런 날 12일 중 4일은 출구로 5분에 70~100대가 나가는데도 감소폭이 혼잡 기준에 못 미쳤어요. ' +
         '공연 종료 뒤 약 1시간은 출구가 붐빌 수 있어요.');
     const pre = end ? preEstimate(samples, shows, t, activeFloor, selectedShow) : null;
-    // A big hall's cars start leaving 40+ min after its end: keep the range until the surge instead of saying "now".
-    if (pre && (t < pre.show.end || (t <= pre.show.end + 60 * MIN && !/우리금융/.test(pre.show.plc || ''))))
+    // A big hall's cars start leaving 40+ min after its end (2025: up to +66 min): keep the range until the surge.
+    if (pre && (t < pre.show.end || (t <= pre.show.end + PRE.hold * MIN && !/우리금융/.test(pre.show.plc || ''))))
       return result(t < pre.show.end ? 'show' : 'soon', t < pre.show.end ? '공연 중' : '공연 종료 후',
         t < pre.show.end ? '공연 끝나고 출차가 몰려요' : '곧 출차가 몰려요', '예상 출발 범위', clock(Math.max(pre.from, t)) + '~' + clock(pre.to),
         `${pre.show.title.length > 18 ? pre.show.title.slice(0, 18) + '…' : pre.show.title} ${clock(pre.show.end)} 종료${t < pre.show.end ? ' 예정' : ''}`,
@@ -664,6 +668,11 @@
         return result('soon', '흐름 확인 중', '출차 흐름을 확인하고 있어요', '추천 출발', '확인 중', '',
           (parked !== null && parked >= 300 ? `주차장에 아직 약 ${comma(Math.round(parked / 10) * 10)}대가 남아 있어요. ` : '') +
           '화면을 켜기 전에 출차가 시작됐을 수 있어 바로 출발을 권하지 않아요. 몇 분만 지켜보면 알려 드려요.');
+      // A big hall ended but its range can't be computed (no count from 30 min before): don't say "now" yet.
+      const bigEnded = (selectedShow ? [selectedShow] : shows).find(show => show.end === end && /KSPO|올림픽홀|핸드볼|티켓링크/.test(show.plc || ''));
+      if (bigEnded && t <= end + PRE.hold * MIN)
+        return result('soon', '공연 종료 후', '곧 출차가 몰려요', '추천 출발', '확인 중', '',
+          '큰 공연은 끝나고 40~60분 뒤에 출차가 몰려요(2025년 기록). 아직 몰리기 전이라 지금 나가도 되지만, 곧 막힐 수 있어요. 출차가 시작되면 바로 범위를 알려 드려요.');
       return result('soon', '공연 종료 후', '지금은 출차가 많지 않아요', '추천 출발', '지금', '공연 종료 후 집중 구간',
         '아직 대량 출차 신호가 없어 지금 나가면 막히지 않아요. 공연이 끝난 지 얼마 안 돼 곧 몰릴 수 있어요.', t);
     }
@@ -804,7 +813,9 @@
       const doc = await r.json(), now = Date.now();
       const feed = (Array.isArray(doc?.samples) ? doc.samples : []).filter(s => Array.isArray(s) && Number.isFinite(s[0]) &&
         Number.isInteger(s[1]) && s[1] >= 0 && s[0] <= now && now - s[0] < 40 * MIN);
-      if (!feed.length || now - feed.at(-1)[0] > 5 * MIN) return;
+      feedAnchors = (Array.isArray(doc?.anchors) ? doc.anchors : []).filter(s => Array.isArray(s) && Number.isFinite(s[0]) &&
+        Number.isInteger(s[1]) && s[1] >= 0 && s[0] <= now && now - s[0] < 12 * 60 * MIN);
+      if (!feed.length || now - feed.at(-1)[0] > 5 * MIN) { if (feedAnchors.length && !demo) emit(); return; }
       const own = new Set(liveSamples.map(s => Math.round(s[0] / MIN)));
       liveSamples = [...feed.filter(s => !own.has(Math.round(s[0] / MIN))), ...liveSamples].sort((a, b) => a[0] - b[0]);
       if (!demo) emit();
@@ -822,7 +833,16 @@
   function start() {
     if (started) return;
     started = true;
-    const q = new URLSearchParams(location.search);
+    let q = new URLSearchParams(location.search);
+    // Short replay link for print: ?r=1128-2050 (or 20261128-2050) = ?demo=1&record=2026-11-28&at=20:50
+    const short = /^(\d{4})?(\d\d)(\d\d)(?:-(\d\d)(\d\d))?$/.exec(q.get('r') || '');
+    if (short) {
+      const kst = new Date(Date.now() + 9 * 60 * MIN);
+      let year = short[1] ? Number(short[1]) : kst.getUTCFullYear();
+      if (!short[1] && `${year}-${short[2]}-${short[3]}` > kst.toISOString().slice(0, 10)) year -= 1;
+      q = new URLSearchParams({ demo: '1', record: `${year}-${short[2]}-${short[3]}`, ...(short[4] ? { at: `${short[4]}:${short[5]}` } : {}) });
+      try { history.replaceState(null, '', location.pathname + '?' + q); } catch {}
+    }
     if (q.has('demo')) {
       const at = /^(\d{1,2}):([0-5]\d)$/.exec(q.get('at') || '');
       const day = q.get('record');
