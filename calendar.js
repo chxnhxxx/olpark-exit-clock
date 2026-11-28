@@ -32,6 +32,21 @@
   const status = dialog.querySelector('.calendar-status');
   const results = dialog.querySelector('.calendar-results');
   let months, fetched = 0, pending, loadedVenue, failed = false;
+  // Nights with a saved 1-minute parking record can be replayed from the calendar too.
+  let recordDays = null, recordsAt = 0;
+  function loadRecordDays() {
+    if (recordDays && Date.now() - recordsAt < 10 * 60_000) return Promise.resolve(recordDays);
+    return window.exitClock.loadRecordIndex()
+      .then(index => { recordDays = new Set(index.days.filter(d => d.count >= 30).map(d => d.day)); recordsAt = Date.now(); return recordDays; })
+      .catch(() => recordDays || new Set());
+  }
+  function replayDay(day) {
+    dialog.close();
+    const url = new URL(location.href);
+    url.searchParams.set('demo', '1'); url.searchParams.set('record', day); url.searchParams.delete('at');
+    try { history.replaceState(null, '', url); } catch {}
+    window.exitClock.replay(undefined, day).then(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
+  }
 
   function el(tag, className, content) {
     const node = document.createElement(tag);
@@ -150,6 +165,15 @@
     }
     status.textContent = shortDate(day) + ' · 공연 ' + matches.length + '회차';
     for (const show of matches) results.append(renderShow(show, day));
+    if (day < today()) {
+      const replay = el('p', 'calendar-record show-source', '이날 주차 실측 기록을 확인하는 중이에요.');
+      results.prepend(replay);
+      loadRecordDays().then(days => {
+        if (date.value !== day) return;
+        if (days.has(day)) replay.replaceWith(action('이날 실측 기록으로 출차 흐름 재생', () => replayDay(day), 'calendar-replay'));
+        else replay.textContent = '이날은 주차 실측 기록이 없어요. 실측 기록은 2026년 11월 27일부터 공연 밤마다 쌓여요.';
+      });
+    }
   }
 
   async function load() {
