@@ -10,6 +10,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: git 사용자 설정 (검사가 임시 저장소에 커밋함)
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
       - name: 출차·수집 경계 조건 검사
         run: |
           node tests/engine.cjs

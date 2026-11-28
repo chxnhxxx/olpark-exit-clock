@@ -44,9 +44,41 @@ class RecordingTests(unittest.TestCase):
     def test_outside_collection_window_does_not_start_a_new_night(self):
         stamp = dt.datetime(2027, 1, 1, 0, 31, tzinfo=recorder.KST)
         with mock.patch.object(recorder, "now_kst", return_value=stamp), \
+             mock.patch.object(recorder, "shows_on", return_value=[]), \
              mock.patch.object(recorder, "fetch") as fetch:
             recorder.main()
             fetch.assert_not_called()
+
+    def test_morning_run_on_show_day_waits_for_1300_then_records_today(self):
+        early = dt.datetime(2026, 11, 29, 12, 50, tzinfo=recorder.KST)
+        one = dt.datetime(2026, 11, 29, 13, 0, 5, tzinfo=recorder.KST)
+        ticks = [early, early, one, one, one + dt.timedelta(minutes=1)]
+        with mock.patch.object(recorder, "RUN_MINUTES", 1), \
+             mock.patch.object(recorder, "now_kst", side_effect=ticks), \
+             mock.patch.object(recorder, "shows_on", return_value=[{"title": "낮 공연"}]), \
+             mock.patch.object(recorder, "save_forecast"), \
+             mock.patch.object(recorder, "night_log", return_value={}), \
+             mock.patch.object(recorder, "fetch", return_value=1500), \
+             mock.patch.object(recorder.time, "sleep") as sleep, \
+             mock.patch.object(recorder, "merge_and_push") as save:
+            recorder.main()
+            self.assertGreaterEqual(sleep.call_args_list[0].args[0], 600)
+            self.assertEqual(save.call_args.args[0], dt.date(2026, 11, 29))
+            self.assertEqual(save.call_args.args[2], {780: 1500})
+
+    def test_very_early_run_hands_over_instead_of_waiting_past_job_limit(self):
+        early = dt.datetime(2026, 11, 29, 5, 0, tzinfo=recorder.KST)
+        with tempfile.NamedTemporaryFile("r", suffix=".txt") as out, \
+             mock.patch.dict(os.environ, {"GITHUB_OUTPUT": out.name}), \
+             mock.patch.object(recorder, "now_kst", return_value=early), \
+             mock.patch.object(recorder, "save_floor"), \
+             mock.patch.object(recorder, "shows_on", return_value=[{"title": "낮 공연"}]), \
+             mock.patch.object(recorder.time, "sleep") as sleep, \
+             mock.patch.object(recorder, "fetch") as fetch:
+            recorder.main()
+            fetch.assert_not_called()
+            self.assertEqual(sleep.call_args.args[0], recorder.WAIT_MAX * 60)
+            self.assertIn(f"next_minutes={recorder.CHAIN_MAX}", pathlib.Path(out.name).read_text())
 
     def test_all_failures_raise_and_partial_samples_are_saved(self):
         stamp = dt.datetime(2026, 11, 27, 21, tzinfo=recorder.KST)

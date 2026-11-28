@@ -236,18 +236,36 @@ def save_floor(t):
 
 
 CHAIN_MAX = 330  # one job may run 6 h; leave room for checkout and push
+WAIT_MAX = 300  # a morning run waits at most this long for 13:00, then hands over to the next run
 
 
 def main():
-    start = now_kst()
+    start = launched = now_kst()
     if 4 <= start.hour < 8:
         save_floor(start)
-        return
     day = record_day(start)
     stop = dt.datetime.combine(day + dt.timedelta(days=1), dt.time(0, 31), KST)
     if start >= stop:
-        print("기록 시간 밖: 공연 밤 기록은 다음 날 00:30분까지 수집합니다.")
-        return
+        # Morning run (05:00 floor run, or a scheduled run that fired early): on a show day, wait for 13:00 and
+        # start the night here, instead of hoping a scheduled run fires in the afternoon (they are often skipped).
+        today = start.date()
+        if not shows_on(today) and os.environ.get("FORCE") != "1":
+            print("기록 시간 밖: 오늘은 공연이 없어 기다리지 않습니다.")
+            return
+        open_at = dt.datetime.combine(today, dt.time(13, 0), KST)
+        wait = (open_at - now_kst()).total_seconds()
+        if wait > WAIT_MAX * 60:
+            print(f"13:00까지 {int(wait // 60)}분: {WAIT_MAX}분 기다린 뒤 다음 실행으로 넘깁니다.")
+            time.sleep(WAIT_MAX * 60)
+            if os.environ.get("GITHUB_OUTPUT"):
+                with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                    out.write(f"next_minutes={CHAIN_MAX}\n")
+            return
+        print(f"13:00까지 {max(0, int(wait // 60))}분 기다렸다가 기록을 시작합니다.")
+        time.sleep(max(0, wait) + 5)
+        start = now_kst()
+        day = record_day(start)
+        stop = dt.datetime.combine(day + dt.timedelta(days=1), dt.time(0, 31), KST)
     shows = shows_on(day)
     if not shows and os.environ.get("FORCE") != "1":
         print(f"{day}: 올림픽공원 등록 공연 없음, 기록 안 함")
@@ -259,7 +277,7 @@ def main():
     known = {m: v for m, v in json.loads(old_path.read_text(encoding="utf-8")).get("samples", [])} if old_path.exists() else {}
     decisions = {}
     tail = []
-    deadline = min(start + dt.timedelta(minutes=RUN_MINUTES), stop)
+    deadline = min(start + dt.timedelta(minutes=RUN_MINUTES), launched + dt.timedelta(minutes=CHAIN_MAX), stop)
     while True:
         t = now_kst()
         m = minute_of(t, day)
