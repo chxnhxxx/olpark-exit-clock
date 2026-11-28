@@ -18,7 +18,7 @@ jobs:
         run: |
           node tests/engine.cjs
           node tests/schedule-fetch.cjs
-          python -m unittest discover -s tests
+          env -u GITHUB_ACTIONS python -m unittest discover -s tests
       - name: 지난달·이번 달·다음 달 공연 일정 받기
         run: node scripts/fetch_schedule.cjs
       - name: 문화공공데이터광장 공연정보 보강

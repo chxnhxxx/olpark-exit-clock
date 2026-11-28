@@ -13,6 +13,8 @@ import unittest
 import urllib.error
 from unittest import mock
 
+# The recorder writes to the real repository only inside GitHub Actions. Tests must never do that, even in CI.
+os.environ.pop("GITHUB_ACTIONS", None)
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 spec = importlib.util.spec_from_file_location("record_night", ROOT / "scripts/record_night.py")
