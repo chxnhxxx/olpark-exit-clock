@@ -181,3 +181,12 @@ class RepositorySafetyTest(unittest.TestCase):
             recorder.save_floor(dt.datetime(2026, 11, 29, 5, tzinfo=recorder.KST))
             recorder.save_forecast(dt.date(2026, 11, 29), [])
             run.assert_not_called()
+
+
+class DarkDayTest(unittest.TestCase):
+    def test_long_run_dark_monday_is_not_recorded(self):
+        show = {"evtSeq": 9, "title": "공연", "plc": "올림픽공원 우리금융아트홀", "beginDt": "2026-11-28",
+                "endDt": "2027-01-03", "tm": "수목금 19시 30분 / 토 15시, 19시 / 일 14시", "ndTm": "120분"}
+        with mock.patch.object(recorder, "shows_on", return_value=[show]):
+            self.assertEqual(recorder.playing_on(dt.date(2026, 11, 30)), [])
+            self.assertEqual(len(recorder.playing_on(dt.date(2026, 12, 2))), 1)

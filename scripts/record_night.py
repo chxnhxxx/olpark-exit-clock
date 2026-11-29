@@ -48,6 +48,23 @@ def shows_on(day):
     return items
 
 
+def playing_on(day):
+    """Shows whose run covers `day` AND that actually play that day. A long run (e.g. 11/28~1/3) has dark days
+    (Mondays); the app reads the weekday times in `tm`, so ask the same engine. Unknown (no `tm`, or the engine
+    fails) keeps the show, so a real night is never skipped."""
+    shows = shows_on(day)
+    if not shows or not all(str(s.get("tm") or "").strip() for s in shows):
+        return shows
+    try:
+        out = subprocess.run(["node", "scripts/night_log.cjs", "forecast"], capture_output=True, text=True, timeout=30,
+                             input=json.dumps({"day": day.isoformat(), "shows": shows}, ensure_ascii=False), encoding="utf-8")
+        if json.loads(out.stdout) == []:
+            return []
+    except Exception:
+        pass
+    return shows
+
+
 def fetch():
     req = urllib.request.Request(API, headers={"User-Agent": "olpark-exit-clock recorder"})
     with urllib.request.urlopen(req, timeout=20) as r:
@@ -258,7 +275,7 @@ def main():
         # Morning run (05:00 floor run, or a scheduled run that fired early): on a show day, wait for 13:00 and
         # start the night here, instead of hoping a scheduled run fires in the afternoon (they are often skipped).
         today = start.date()
-        if not shows_on(today) and os.environ.get("FORCE") != "1":
+        if not playing_on(today) and os.environ.get("FORCE") != "1":
             print("기록 시간 밖: 오늘은 공연이 없어 기다리지 않습니다.")
             return
         open_at = dt.datetime.combine(today, dt.time(13, 0), KST)
@@ -275,7 +292,7 @@ def main():
         start = now_kst()
         day = record_day(start)
         stop = dt.datetime.combine(day + dt.timedelta(days=1), dt.time(0, 31), KST)
-    shows = shows_on(day)
+    shows = playing_on(day)
     if not shows and os.environ.get("FORCE") != "1":
         print(f"{day}: 올림픽공원 등록 공연 없음, 기록 안 함")
         return
