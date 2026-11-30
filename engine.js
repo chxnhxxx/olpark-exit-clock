@@ -617,24 +617,25 @@
     };
     // Shows that decide tonight's guidance (a small hall next to a big show is left out).
     const pool = selectedShow ? [selectedShow] : shows.filter(x => !smallBeforeBig(x, shows));
-    if (!isReplay && ((lastOk && t - lastOk > 5 * MIN) || (!lastOk && liveErr)))
-    {
-      const r = schedRange(pool, t, selectedShow);
-      return r ? scheduled(r, 'stale', '일정으로 안내', t < r.show.end ? '공연 끝나고 출차가 몰려요' : '이 시간에 출발하면 덜 막혀요', '주차 정보 연결이 늦어 ' + SCHED_TIP)
-        : result('stale', '일정으로 안내', '지금 출발하셔도 돼요', '추천 출발', '지금', '',
-          '지금 끝나는 공연이 없어 출차가 몰리지 않아요. 주차 정보 연결은 다시 시도하고 있어요.', t);
+    const scheduleKnown = isReplay ? shows.length > 0 : scheduleDay === dayKey(t);
+    const staleParking = (lastOk && t - lastOk > 5 * MIN) || (!lastOk && liveErr);
+    if (!isReplay && (d === null || (staleParking && d < SURGE) || (!scheduleKnown && onset === null))) {
+      const problem = staleParking || liveErr || schedErr;
+      const r = schedRange(pool, t, selectedShow) || (selectedShow?.start > t ? rangeOf(selectedShow) : null);
+      if (r && r.to - t > 5 * MIN)
+        return scheduled(r, problem ? 'stale' : 'soon', '일정으로 안내', '공연 일정으로 예상한 출발 범위예요',
+          '현재 출차 흐름을 확인하기 어려워요. ' + SCHED_TIP);
+      return result(problem ? 'stale' : 'wait', problem ? '확인 어려움' : '확인 중',
+        problem ? '현재 출차 상태를 확인할 수 없어요' : '출차 상태를 확인하고 있어요', '', '', '',
+        problem ? '현장 안내를 먼저 확인해 주세요.' : '최근 주차 흐름과 공연 일정을 확인하고 있어요.');
     }
     const noShowDay = !isReplay && !shows.length && scheduleDay === dayKey(t);
     // Away from any show's exit window there is nothing to wait for: answer from the schedule right away.
     const quiet = d === null && (isReplay ? shows.length > 0 : scheduleDay === dayKey(t)) && nearShow(shows, t) === false;
     if (d === null && !quiet && !selectedShow) {
-      if (noShowDay)
-        return result('calm', '공연 없음', '출차가 몰리지 않아요, 바로 출발하셔도 돼요', '추천 출발', '지금', '',
-          '오늘 공원 안 공연이 없어 출차가 몰리지 않아요.', t);
       const r = schedRange(pool, t, selectedShow);
       if (r) return scheduled(r, 'soon', '일정으로 안내', '공연 끝나고 출차가 몰려요', SCHED_TIP);
     }
-    const scheduleKnown = isReplay ? shows.length > 0 : scheduleDay === dayKey(t);
     // Only a one-off blip is hidden; a sustained exit (two back-to-back 5-min drops of 60+, or 300+ in 30 min)
     // is guided even without a matching show (unlisted events, shows ending early).
     const sustained = d !== null && ((dropAt(samples, t - 5 * MIN) ?? 0) >= SURGE && d >= SURGE ||

@@ -10,7 +10,7 @@ async function settle() {
   for (let i = 0; i < 12; i++) await new Promise(resolve => setImmediate(resolve));
 }
 async function start({ time, seed = [], rows = [], parking = 1000, record, records = {}, recordIndex, mainRecords = {}, search = '', feed = null, anchors = [] }) {
-  let now = Date.parse(time), state;
+  let now = Date.parse(time), state, first;
   const intervals = [], storage = new Map([['olpark_samples', JSON.stringify(seed.map(([m, v]) => [now + m * MIN, v]))]]);
   class Clock extends Date { static now() { return now; } }
   const box = {
@@ -32,21 +32,24 @@ async function start({ time, seed = [], rows = [], parking = 1000, record, recor
         const doc = records[url.slice(8, -5)] ?? record;
         return { ok: Boolean(doc), json: async () => doc };
       }
+      if (rows === null && url.includes('eventInfoListAjax.es')) throw Error('schedule unavailable');
       if (parking === null) throw Error('offline');
       return { ok: true, json: async () => [{ parking_sum: parking }] };
     },
   };
-  box.window.parkSchedule = { load: async () => ({ months: Object.fromEntries(
-    ['202611', '202612', '202701'].map(m => [m, rows])) }) };
+  box.window.parkSchedule = { load: async () => {
+    if (rows === null) throw Error('schedule unavailable');
+    return { months: Object.fromEntries(['202611', '202612', '202701'].map(m => [m, rows])) };
+  } };
   vm.createContext(box);
   vm.runInContext(archive, box);
   vm.runInContext(engine, box);
   const api = box.window.exitClock;
-  api.subscribe(s => { state = s; });
+  api.subscribe(s => { first ??= s; state = s; });
   api.start();
   await settle();
   return {
-    api, state: () => state,
+    api, first, state: () => state,
     async tick(ms) {
       now += ms;
       intervals.filter(timer => timer.ms === 15000).forEach(timer => timer.fn());
@@ -55,16 +58,18 @@ async function start({ time, seed = [], rows = [], parking = 1000, record, recor
     async advance(iso) { now = Date.parse(iso); api.refresh(); await settle(); },
   };
 }
-// The screen always answers with a time or "지금", never a waiting/checking state.
 const timed = d => /^(\d\d:\d\d(~\d\d:\d\d)?|지금)$/.test(d.big);
 function show(day, tm, ndTm = '120분') {
   return { evtSeq: 1, title: '밤 공연', plc: 'KSPO DOME', beginDt: day, endDt: day, tm, ndTm };
 }
 (async () => {
-  // no show nearby: answer at once instead of a waiting screen
+  // A single observation and an empty timetable do not confirm quiet exits.
   const empty = await start({ time: '2026-11-27T21:00:00+09:00' });
-  assert.equal(empty.state().decision.tone, 'calm');
-  assert.equal(empty.state().decision.big, '지금');
+  assert.equal(empty.first.decision.tone, 'wait');
+  assert.equal(empty.state().decision.big, '');
+  const quietNight = await start({ time: '2026-11-27T21:00:00+09:00',
+    seed: [[-5, 1000], [-4, 1000], [-3, 1000], [-2, 1000], [-1, 1000]] });
+  assert.equal(quietNight.state().decision.big, '지금');
   // a show just ended and nothing observed yet: brief check only
   const fresh = await start({ time: '2026-11-27T21:00:00+09:00', rows: [show('2026-11-27', '19:00')] });
   assert(timed(fresh.state().decision));
@@ -110,7 +115,7 @@ function show(day, tm, ndTm = '120분') {
   await settle();
   assert.equal(turn.state().decision.chip, '공연 교대 시간');
   const morning = await start({ time: '2026-11-27T04:45:00+09:00', rows: [show('2026-11-27', '19:00')] });
-  assert.equal(morning.state().decision.big, '지금');
+  assert.equal(morning.state().decision.big, '');
   const ready = await start({ time: '2026-11-27T21:00:00+09:00',
     seed: [[-5, 1060], [-4, 1048], [-3, 1036], [-2, 1024], [-1, 1012]], rows: [show('2026-11-27', '19:00')] });
   assert.equal(ready.state().drop, 60);
@@ -173,9 +178,15 @@ function show(day, tm, ndTm = '120분') {
     seed: [[-5, 1000], [-4, 1000], [-3, 1000], [-2, 1000], [-1, 1000]],
     rows: [show('2026-12-31', '23:00')] });
   assert.equal(afterMidnight.state().decision.big, '02:10~02:45');
-  const offline = await start({ time: '2026-11-27T21:00:00+09:00', parking: null });
+  const offline = await start({ time: '2026-11-27T21:00:00+09:00', parking: null, rows: null });
   assert.equal(offline.state().decision.tone, 'stale');
-  assert(timed(offline.state().decision));
+  assert.equal(offline.state().decision.big, '');
+  const scheduleOnly = await start({ time: '2026-11-27T21:00:00+09:00', parking: null,
+    rows: [show('2026-11-27', '19:00')] });
+  assert.match(scheduleOnly.state().decision.basis, /일정 기준/);
+  const observedWithoutSchedule = await start({ time: '2026-11-27T21:00:00+09:00', rows: null,
+    seed: [[-5, 1060], [-4, 1048], [-3, 1036], [-2, 1024], [-1, 1012]] });
+  assert.equal(observedWithoutSchedule.state().decision.tone, 'jam');
   const samples = [
     ...Array.from({ length: 30 }, (_, i) => [1140 + i, 1000]),
     ...Array.from({ length: 11 }, (_, i) => [1200 + i, 500]),
