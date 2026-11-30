@@ -97,6 +97,11 @@ function show(day, tm, ndTm = '120분') {
   // still no surge 65 min after the end: keep the range (2025: surge up to +66 min after the end)
   await opened.advance('2026-11-29T20:15:00+09:00');
   assert.notEqual(opened.state().decision.big, '지금');
+  const expired = await start({ time: '2026-11-28T22:20:00+09:00', parking: 1100,
+    rows: [show('2026-11-28', '19:00')], anchors: [[-110, 1100]],
+    feed: Array.from({ length: 29 }, (_, i) => [i - 29, 1100]) });
+  assert.equal(expired.state().decision.big, '22:20~22:45');
+  assert.equal(expired.state().decision.kind, 'sched');
   // no anchor (feed without it): don't say "now" right after a big show
   const blind = await start({ time: '2026-11-29T19:26:00+09:00', parking: 2690, rows: [show('2026-11-29', '17:00', '130분')], feed: recent });
   assert.equal(blind.state().decision.head, '출차가 몰리기 전이에요');
@@ -241,6 +246,9 @@ function show(day, tm, ndTm = '120분') {
   assert.equal(pre.state().decision.big, '21:26~22:26');
   pre.api.seek(20 * 60 + 25);  // 조용필 ended 20:10, small hall still on: keep the big-hall range
   assert.equal(pre.state().decision.big, '21:26~22:26');
+  pre.api.seek(20 * 60 + 50);
+  assert.equal(pre.state().decision.big, '21:28~22:03');
+  assert.match(pre.state().decision.tip, /첫 15분간 주차 대수 순감소 255대/);
   assert.deepEqual(JSON.parse(JSON.stringify(pre.api.nightLog(night28, '2026-11-28'))).preRanges.map(x => x.range), ['21:26~22:26']);
   for (let m = 23 * 60 + 22; m <= 23 * 60 + 35; m++) {
     wave.api.seek(m);
@@ -275,6 +283,17 @@ function show(day, tm, ndTm = '120분') {
   const old = await start({ time: '2026-11-28T12:00:00+09:00', search: '?demo&record=2024-07-20&at=22:00' });
   assert.equal(old.state().record.id, '2024-07-20');
   assert.equal(old.state().minute, 420);
+  const recovered = {};
+  const missing = await start({ time: '2026-11-29T12:00:00+09:00', records: recovered, search: '?demo&record=2026-11-28&at=20:50' });
+  assert.equal(missing.first.recordLoad.failed, false);
+  assert.equal(missing.state().record, null);
+  assert.equal(missing.state().series.length, 0);
+  assert.equal(missing.state().decision.head, '11/28 기록을 불러오지 못했어요');
+  recovered['2026-11-28'] = night28;
+  await missing.api.refresh();
+  assert.equal(missing.state().recordLoad, null);
+  assert.equal(missing.state().record.id, '2026-11-28');
+  assert.equal(missing.state().minute, 20 * 60 + 50);
   const explicit = measured.api.showsForDay([show('2026-11-28', '18:00~20:00 / 22:00–01:15', '')], '2026-11-28');
   assert.equal(explicit.length, 2);
   assert.equal(explicit[0].end, Date.parse('2026-11-28T20:00:00+09:00'));

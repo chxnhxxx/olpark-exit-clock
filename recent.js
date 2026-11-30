@@ -170,6 +170,7 @@
   window.exitClock?.subscribe?.(state => {
     if (!following) return;
     if (!state.demo || performances[select.selectedIndex] !== following) { following = null; return; }
+    if (!state.record) return;
     const t = state.time, show = following;
     const next = !Number.isFinite(show.start) || t < show.start ? 0
       : !Number.isFinite(show.end) || t < show.end ? 1 : t < show.end + 15 * MIN ? 2 : 3;

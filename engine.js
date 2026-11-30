@@ -56,7 +56,7 @@
       return [BASE + m * MIN, Math.round(archive[i] + ((archive[i + 1] ?? archive[i]) - archive[i]) * mix)];
     }),
   };
-  let source = ARCHIVE_SOURCE;
+  let source = ARCHIVE_SOURCE, recordLoad = null;
   let demo = false, started = false, playing = false, minute = 380;
   let player, generation = 0, polling = false, loadingShows = false;
   let lastOk = 0, liveErr = false, schedErr = false, scheduleDay = '', lastScheduleTry = 0;
@@ -430,7 +430,7 @@
     const minutes = QUEUE.a + QUEUE.parked * parked + QUEUE.out15 * out15;
     if (!(minutes > 0) || out15 < 0) return null;
     return { from: onset + Math.round(minutes - QUEUE.half) * MIN, to: onset + Math.round(minutes + QUEUE.half) * MIN, parked,
-      note: `주차장에 남은 차 약 ${comma(Math.round(parked / 10) * 10)}대와 출차 첫 15분에 나간 차 ${comma(out15)}대로 계산했어요. ` + notes.join(' ') };
+      note: `주차장에 남은 차 약 ${comma(Math.round(parked / 10) * 10)}대와 첫 15분간 주차 대수 순감소 ${comma(out15)}대를 반영했어요. ` + notes.join(' ') };
   }
   // "Cleared" uses the backtest rule exactly: 5-minute windows counted from the surge, the first one
   // that is followed by a second straight window both under CALM.
@@ -661,9 +661,9 @@
         const useEarly = !queue && early && early.to > t + 10 * MIN;
         const range = queue ? { from: (queue.from - onset) / MIN, to: (queue.to - onset) / MIN, note: queue.note }
           : useEarly ? { from: (early.from - onset) / MIN, to: (early.to - onset) / MIN,
-            note: `공연 종료 30분 전 주차장에 남은 차 약 ${comma(Math.round(early.parked / 10) * 10)}대로 낸 범위예요. 출차가 시작되고 15분 뒤 실제로 나간 차를 보고 좁혀요.` }
-          : { ...exitRange(shows, onset), note: noShowNear ? '공연과 상관없는 출차예요. 실제로 나가는 차를 보고 15분 안에 범위를 좁혀요.'
-            : '실제로 나가는 차를 보고 15분 안에 범위를 좁혀요.' };
+            note: `공연 종료 30분 전 주차장에 남은 차 약 ${comma(Math.round(early.parked / 10) * 10)}대로 낸 범위예요. 출차가 시작되고 15분 뒤 주차 대수 순감소를 반영해요.` }
+          : { ...exitRange(shows, onset), note: (noShowNear ? '공연과 상관없는 출차예요. ' : '') +
+            '출차 첫 15분의 주차 대수 순감소로 범위를 다시 계산해요.' };
         const kind = queue ? 'flow' : useEarly ? 'parked' : 'onset';
         const basis = (kind === 'flow' ? '실제 출차 기준' : kind === 'parked' ? '남은 차 기준' : '출차 시작 기준') +
           (useEarly ? ' · ' + forShows(early.show, true) : '');
@@ -716,7 +716,8 @@
         '저녁 공연 차가 들어와 주차장 숫자로는 나가는 차가 잘 안 보여요. 종료 뒤 약 1시간은 출구가 붐빌 수 있어요.');
     const pre = end ? preEstimate(samples, shows, t, activeFloor, selectedShow) : null;
     // A big hall's cars start leaving 40+ min after its end (2025: up to +66 min): keep the range until the surge.
-    if (pre && !smallBeforeBig(pre.show, shows) && (t < pre.show.end || (t <= pre.show.end + PRE.hold * MIN && isBig(pre.show))))
+    if (pre && pre.to > t && !smallBeforeBig(pre.show, shows) &&
+        (t < pre.show.end || (t <= pre.show.end + PRE.hold * MIN && isBig(pre.show))))
       return result(t < pre.show.end ? 'show' : 'soon', t < pre.show.end ? '공연 중' : '공연 종료 후',
         t < pre.show.end ? (isBig(pre.show) ? '공연 끝나고 출차가 몰려요' : '공연 끝나고 잠깐 붐벼요') : '출차가 몰리기 전이에요',
         '예상 출발 범위', clock(Math.max(pre.from, t)) + '~' + clock(pre.to), '',
@@ -782,10 +783,11 @@
     });
   }
   function emit() {
-    const time = demo ? source.base + minute * MIN : Date.now();
-    const history = demo ? archiveSamples(minute) : liveSamples;
+    const time = recordLoad ? Date.parse(recordLoad.day + 'T12:00:00+09:00') || Date.now()
+      : demo ? source.base + minute * MIN : Date.now();
+    const history = demo ? (recordLoad ? [] : archiveSamples(minute)) : liveSamples;
     const samples = continuous(history);
-    const day = dayKey(time), shows = demo ? source.shows : relevantShows(liveShows, time);
+    const day = dayKey(time), shows = demo ? (recordLoad ? [] : source.shows) : relevantShows(liveShows, time);
     const scope = 'olpark_show_selection:' + (demo ? 'replay:' : 'live:') + day;
     if (scope !== selectionScope) {
       selectionScope = scope;
@@ -801,9 +803,16 @@
     const observedMinutes = baseline ? Math.round((end - baseline[0]) / MIN) : null;
     const series = end ? rates(history, demo ? time : end) : [];
     activeFloor = demo ? (source.floor ?? null) : liveFloor;
-    const decision = decide(samples, time, shows, selectedShow, drop, onset);
-    latestState = { demo, playing, time, minute: demo ? minute : null,
-      review: demo ? source.review : null, record: { id: source.id, kind: source.kind, label: source.label,
+    const recordDate = recordLoad && /^\d{4}-\d\d-\d\d$/.test(recordLoad.day) ? recordLoad.day.slice(5).replace('-', '/') + ' 기록' : '공연 기록';
+    const decision = recordLoad ? {
+      tone: recordLoad.failed ? 'stale' : 'wait',
+      chip: recordLoad.failed ? '재생 불가' : '불러오는 중',
+      head: recordDate + (recordLoad.failed ? '을 불러오지 못했어요' : '을 불러오고 있어요'),
+      lab: '', big: '',
+      tip: recordLoad.failed ? '연결을 확인한 뒤 이 날짜의 기록을 다시 불러올 수 있어요.' : '',
+    } : decide(samples, time, shows, selectedShow, drop, onset);
+    latestState = { demo, playing, time, recordLoad, minute: demo && !recordLoad ? minute : null,
+      review: demo && !recordLoad ? source.review : null, record: recordLoad ? null : { id: source.id, kind: source.kind, label: source.label,
         first: source.first, last: source.last, steps: source.steps, labels: source.labels }, lastOk: demo ? time : lastOk,
       schedulePending: !demo && scheduleDay !== day && !schedErr, liveErr: !demo && liveErr, schedErr: !demo && schedErr,
       shows, selectedShow, decision, series,
@@ -816,20 +825,26 @@
     stopPlayer();
     generation++;
     polling = loadingShows = false;
+    recordLoad = null;
     demo = toDemo;
   }
   function position(value) {
     return Math.max(source.first, Math.min(source.last, Number.isFinite(Number(value)) ? Math.round(Number(value)) : source.start));
   }
   function replay(value, day) {
+    switchMode(true);
     if (day === ARCHIVE_SOURCE.id) source = ARCHIVE_SOURCE;
-    if (day === undefined || day === ARCHIVE_SOURCE.id) { switchMode(true); minute = position(value); emit(); return Promise.resolve(); }
-    const token = ++generation;
+    if (day === undefined || day === ARCHIVE_SOURCE.id) { minute = position(value); emit(); return Promise.resolve(); }
+    const token = generation;
+    recordLoad = { day, value, failed: false };
+    emit();
     return loadRecord(day).catch(() => null).then(rec => {
       if (token !== generation) return;
-      source = rec || ARCHIVE_SOURCE;
-      switchMode(true);
-      minute = position(value === undefined || rec ? value : value - 900);
+      if (rec) {
+        source = rec;
+        recordLoad = null;
+        minute = position(value);
+      } else recordLoad = { day, value, failed: true };
       emit();
     });
   }
@@ -850,9 +865,9 @@
     minute = position(value === undefined || record ? value : value - 900);
     emit();
   }
-  function seek(value) { if (demo) { stopPlayer(); minute = position(value); emit(); } }
+  function seek(value) { if (demo && !recordLoad) { stopPlayer(); minute = position(value); emit(); } }
   function togglePlay() {
-    if (!demo) return;
+    if (!demo || recordLoad) return;
     if (playing) stopPlayer();
     else {
       if (minute >= source.last) minute = source.first;
@@ -864,7 +879,10 @@
     }
     emit();
   }
-  function refresh() { if (!demo) { poll(); loadShows(); } }
+  function refresh() {
+    if (recordLoad?.failed) return replay(recordLoad.value, recordLoad.day);
+    if (!demo) { poll(); loadShows(); }
+  }
   function selectShow(key) {
     if (!latestState || (key !== null && !latestState.shows.some(show => showKey(show) === key))) return;
     selectedKey = key;

@@ -60,7 +60,7 @@
     box.append(row);
   }
   function renderShows(s) {
-    const key = JSON.stringify([scope, venue, s.selectedShow, s.shows, s.schedulePending, s.schedErr, s.selectedShow ? [s.decision.lab, s.decision.big] : null]);
+    const key = JSON.stringify([scope, venue, s.selectedShow, s.shows, s.schedulePending, s.schedErr, s.recordLoad, s.selectedShow ? [s.decision.lab, s.decision.big] : null]);
     if (key === scheduleKey) return;
     scheduleKey = key;
     const selected = s.selectedShow;
@@ -71,7 +71,7 @@
     const source = s.demo ? '이 기록' : '오늘 일정';
     $('venueSelect').replaceChildren(new Option('공연장 전체', ''), ...options.map(name => new Option(name, name)));
     $('venueSelect').value = venue;
-    const placeholder = s.schedulePending ? '불러오는 중…' : atVenue.length ? '모든 회차' : '회차 없음';
+    const placeholder = s.recordLoad ? '기록 확인 필요' : s.schedulePending ? '불러오는 중…' : atVenue.length ? '모든 회차' : '회차 없음';
     $('showSelect').replaceChildren(new Option(placeholder, ''), ...atVenue.map(show =>
       new Option((show.start ? time(show.start) + '  ' : '') + show.title, clock.showKey(show))));
     $('showSelect').disabled = !atVenue.length;
@@ -87,6 +87,11 @@
     $('scheduleHelp').hidden = true; // the 2024 reference times differed from the main answer; kept only in the data notes
     if (!rows.length) {
       const empty = el('div', 'empty');
+      if (s.recordLoad) {
+        empty.append(el('b', '', '기록을 불러오면 그날의 공연 일정도 볼 수 있어요.'));
+        list.append(empty);
+        return;
+      }
       empty.append(el('b', '', s.schedulePending ? '공연 일정을 불러오는 중이에요' : s.schedErr ? '공연 일정을 받지 못했어요' : venue ? venue : '등록된 공연이 없어요'));
       empty.append(document.createTextNode(s.schedulePending ? '공연 일정이 도착하면 회차를 고를 수 있어요.' : s.schedErr ? '다시 확인하거나 공식 일정을 확인해 주세요.' : source + '에 ' + (venue ? '이 공연장의 ' : '') + '공연이 등록되어 있지 않아요.'));
       const button = el('button', 'text-action', '다른 날짜의 공연 찾기');
@@ -280,13 +285,14 @@
   // When the departure range changes basis (schedule → parked cars → actual exits), say what changed and why, for 10 min.
   let lastRange = null, changeMsg = null;
   function noteChange(s, d) {
-    const scope = s.demo ? 'record:' + s.record.id : 'live', now = s.time;
+    const scope = s.demo ? 'record:' + s.record?.id : 'live', now = s.time;
+    if (s.recordLoad) { lastRange = null; changeMsg = null; }
     if (lastRange && (lastRange.scope !== scope || now < lastRange.t || now - lastRange.t > 3 * 60000)) { lastRange = null; changeMsg = null; }
     if (d.range && d.kind) {
       if (lastRange && lastRange.kind !== d.kind && lastRange.text !== d.big) {
         const cars = Number.isFinite(d.parked) ? String(Math.round(d.parked / 10) * 10).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : null;
         const why = d.kind === 'parked' ? (cars ? `주차장에 남은 차 약 ${cars}대를 반영했어요` : '주차장에 남은 차를 반영했어요')
-          : d.kind === 'flow' ? '실제로 나간 차를 반영했어요' : d.kind === 'onset' ? '출차가 몰리기 시작해 다시 계산했어요' : '일정으로 다시 계산했어요';
+          : d.kind === 'flow' ? '주차 대수 순감소를 반영했어요' : d.kind === 'onset' ? '출차가 몰리기 시작해 다시 계산했어요' : '일정으로 다시 계산했어요';
         changeMsg = { at: now, text: `범위를 고쳤어요 ${lastRange.text} → ${d.big} · ${why}` };
       }
       lastRange = { scope, t: now, kind: d.kind, text: d.big };
@@ -296,7 +302,7 @@
     $('changeNote').textContent = visible ? changeMsg.text : '';
   }
   function render(s) {
-    const reconstructed = s.demo && s.record.kind === 'reconstruction';
+    const reconstructed = s.demo && s.record?.kind === 'reconstruction';
     renderReview(s.review, reconstructed);
     const previous = current, d = s.decision;
     current = s;
@@ -313,7 +319,7 @@
     $('hero').dataset.tone = d.tone;
     $('advice').textContent = d.head;
     $('statusText').textContent = d.chip;
-    $('sourceText').textContent = (s.demo ? (s.record.kind === 'measured' ? '공연 밤 실측 재생' :
+    $('sourceText').textContent = s.recordLoad ? '공연 밤 기록' : (s.demo ? (s.record?.kind === 'measured' ? '공연 밤 실측 재생' :
       reconstructed ? '입출차 재현(부분 자료)' : '공연 기록 재현') : '실시간 주차현황') + ' · 세 주차장 합산';
     $('dateText').textContent = dateFormat.format(s.time);
     const hasTime = !!d.big;
@@ -331,13 +337,14 @@
     noteChange(s, d);
     $('remaining').textContent = d.after || '';
     $('heroTip').textContent = armed ? '출발 알림이 켜져 있어요. 이 화면을 켜 두세요.' : d.tip;
-    $('fresh').textContent = s.demo ? time(s.time) + ' 기록 기준' : s.lastOk ? time(s.lastOk) + ' 업데이트' + (s.liveErr ? ' · 다시 연결하는 중' : '') : s.liveErr ? '주차 정보 연결이 늦어요' : '주차 정보 받는 중';
+    $('fresh').textContent = s.recordLoad ? '공연 밤 기록' : s.demo ? time(s.time) + ' 기록 기준' : s.lastOk ? time(s.lastOk) + ' 업데이트' + (s.liveErr ? ' · 다시 연결하는 중' : '') : s.liveErr ? '주차 정보 연결이 늦어요' : '주차 정보 받는 중';
     $('alarm').hidden = s.demo || (!d.alarm && !armed);
-    $('retry').hidden = s.demo || !s.liveErr && d.tone !== 'stale';
+    $('retry').textContent = s.recordLoad ? '기록 다시 시도' : '다시 확인';
+    $('retry').hidden = s.recordLoad ? !s.recordLoad.failed : s.demo || !s.liveErr && d.tone !== 'stale';
     $('demoMode').setAttribute('aria-pressed', String(s.demo));
     $('liveMode').setAttribute('aria-pressed', String(!s.demo));
-    $('replay').hidden = !s.demo;
-    if (s.demo) {
+    $('replay').hidden = !s.demo || Boolean(s.recordLoad);
+    if (s.demo && s.record) {
       const rec = s.record;
       if ($('seek').dataset.record !== rec.id) {
         $('seek').dataset.record = rec.id;
@@ -363,7 +370,7 @@
     const change = s.observedChange;
     $('changeLabel').textContent = '최근 약 ' + (s.observedMinutes ?? 5) + '분 주차 대수 변화';
     $('rate').textContent = change === null ? '—' : String(Math.abs(change));
-    $('changeUnit').textContent = change === null ? '5분 뒤부터 보여요' : change === 0 ? '대 · 변화 없음' : change < 0 ? '대 감소' : '대 증가';
+    $('changeUnit').textContent = change === null ? (s.recordLoad ? '기록 확인 후 표시' : '5분 뒤부터 보여요') : change === 0 ? '대 · 변화 없음' : change < 0 ? '대 감소' : '대 증가';
     $('pastLabel').textContent = s.demo ? '기록 재현' : '관측값';
     $('forecastLegend').hidden = !s.forecast.length;
     $('chartNote').textContent = (reconstructed ? '받은 입출차 기록의 변화량을 재현했어요. 그래프 단위는 대/분이에요.' :
