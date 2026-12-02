@@ -36,6 +36,8 @@
   const OTHER_WAVE = { name: '다른 공연장', cars: 300, lag: 30 };
   let liveFloor = DEFAULT_FLOOR, activeFloor = DEFAULT_FLOOR;
   const RECONSTRUCTED_RECORD = '2025-12-06';
+  // The record experience always opens on this measured night first, so new nights never replace it.
+  const DEFAULT_RECORD = '2026-11-29';
   const RECORDS_MAIN = 'https://raw.githubusercontent.com/chxnhxxx/olpark-exit-clock/main/records/';
   const API = 'https://www.ksponco.or.kr/online/main/parkingorsApi.do?apiKey=PARKING21803504';
   const SCHEDULE = 'https://www.ksponco.or.kr/olympicpark/eventInfo/eventInfoListAjax.es';
@@ -855,7 +857,7 @@
     const dates = Array.isArray(index?.days) ? index.days.filter(entry => entry?.count >= 30 &&
       /^\d{4}-\d\d-\d\d$/.test(entry.day) && entry.day > RECONSTRUCTED_RECORD).map(entry => entry.day).sort().reverse() : [];
     let record = null;
-    for (const day of [...new Set([...dates, RECONSTRUCTED_RECORD])]) {
+    for (const day of [...new Set([DEFAULT_RECORD, ...dates, RECONSTRUCTED_RECORD])]) {
       if (token !== generation) return;
       record = await loadRecord(day).catch(() => null);
       if (record) break;

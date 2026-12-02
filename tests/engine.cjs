@@ -280,6 +280,12 @@ function show(day, tm, ndTm = '120분') {
     mainRecords: { 'index.json': {days: [{day: '2026-11-27', count: 41}]}, '2026-11-27.json': {samples} } });
   assert.equal(fromMain.state().record.id, '2026-11-27');
   assert.equal(fromMain.state().record.kind, 'measured');
+  // A newer measured night (12/2) must not replace the pinned 11/29 record.
+  const pinned = await start({ time: '2026-12-02T15:00:00+09:00', search: '?demo',
+    recordIndex: {days: [{day: '2026-12-02', count: 41}, {day: '2026-11-29', count: 691}, {day: '2026-11-28', count: 690}]},
+    records: {'2026-12-02': {samples}, '2026-11-29': {samples}, '2026-11-28': {samples}, '2025-12-06': reconstructed} });
+  assert.equal(pinned.state().record.id, '2026-11-29');
+  assert.equal(pinned.state().record.kind, 'measured');
   const old = await start({ time: '2026-11-28T12:00:00+09:00', search: '?demo&record=2024-07-20&at=22:00' });
   assert.equal(old.state().record.id, '2024-07-20');
   assert.equal(old.state().minute, 420);
