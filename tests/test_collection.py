@@ -47,9 +47,63 @@ class RecordingTests(unittest.TestCase):
         stamp = dt.datetime(2027, 1, 1, 0, 31, tzinfo=recorder.KST)
         with mock.patch.object(recorder, "now_kst", return_value=stamp), \
              mock.patch.object(recorder, "shows_on", return_value=[]), \
-             mock.patch.object(recorder, "fetch") as fetch:
+             mock.patch.object(recorder, "feed_only") as feed, \
+             mock.patch.object(recorder, "merge_and_push") as save:
             recorder.main()
-            fetch.assert_not_called()
+            save.assert_not_called()
+            # no show today: only the live feed, until this job's limit (13:00 is later)
+            self.assertEqual(feed.call_args.args[0], stamp + dt.timedelta(minutes=recorder.CHAIN_MAX))
+
+    def test_no_show_evening_keeps_feed_and_chains(self):
+        stamp = dt.datetime(2027, 1, 1, 20, 0, tzinfo=recorder.KST)
+        with tempfile.NamedTemporaryFile("r", suffix=".txt") as out, \
+             mock.patch.dict(os.environ, {"GITHUB_OUTPUT": out.name}), \
+             mock.patch.object(recorder, "now_kst", return_value=stamp), \
+             mock.patch.object(recorder, "shows_on", return_value=[]), \
+             mock.patch.object(recorder, "feed_only") as feed, \
+             mock.patch.object(recorder, "merge_and_push") as save:
+            recorder.main()
+            save.assert_not_called()
+            self.assertEqual(feed.call_args.args[0], dt.datetime(2027, 1, 2, 0, 31, tzinfo=recorder.KST))
+            self.assertIn(f"next_minutes={recorder.CHAIN_MAX}", pathlib.Path(out.name).read_text())
+
+    def test_feed_only_publishes_every_two_minutes_without_records(self):
+        t0 = dt.datetime(2027, 1, 1, 3, 0, tzinfo=recorder.KST)
+        ticks = [t0 + dt.timedelta(minutes=k) for k in range(6)]
+        with mock.patch.object(recorder, "now_kst", side_effect=ticks), \
+             mock.patch.object(recorder, "live_tail", return_value=[]), \
+             mock.patch.object(recorder, "fetch", side_effect=[900, 899, 898, 897, 896]), \
+             mock.patch.object(recorder.time, "sleep"), \
+             mock.patch.object(recorder, "save_floor") as floor, \
+             mock.patch.object(recorder, "merge_and_push") as save, \
+             mock.patch.object(recorder, "push_live") as push:
+            recorder.feed_only(ticks[5], "시험")
+            save.assert_not_called()
+            floor.assert_not_called()
+            self.assertEqual(push.call_count, 3)  # 03:00, 03:02, 03:04
+            self.assertEqual([v for _, v in push.call_args.args[0]], [900, 899, 898, 897, 896])
+
+    def test_feed_only_continues_published_tail_and_takes_morning_floor(self):
+        t0 = dt.datetime(2027, 1, 1, 5, 1, tzinfo=recorder.KST)
+        old = [[int((t0 - dt.timedelta(minutes=k)).timestamp() * 1000), 50] for k in (40, 3, 2, 1)]
+        ticks = [t0, t0 + dt.timedelta(minutes=1)]
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(recorder, "now_kst", side_effect=ticks), \
+             mock.patch.object(recorder, "live_tail", return_value=old), \
+             mock.patch.object(recorder, "fetch", return_value=40), \
+             mock.patch.object(recorder.time, "sleep"), \
+             mock.patch.object(recorder, "save_floor") as floor, \
+             mock.patch.object(recorder, "reset_live_branch"), \
+             mock.patch.object(recorder, "push_live") as push:
+            cwd = os.getcwd()
+            os.chdir(tmp)
+            try:
+                recorder.feed_only(ticks[1], "시험")
+            finally:
+                os.chdir(cwd)
+            floor.assert_called_once()
+            # odd minute but first sample of this run: published at once, older than 30 min dropped
+            self.assertEqual([v for _, v in push.call_args.args[0]], [50, 50, 50, 40])
 
     def test_morning_run_on_show_day_waits_for_1300_then_records_today(self):
         early = dt.datetime(2026, 11, 29, 12, 50, tzinfo=recorder.KST)
@@ -61,10 +115,11 @@ class RecordingTests(unittest.TestCase):
              mock.patch.object(recorder, "save_forecast"), \
              mock.patch.object(recorder, "night_log", return_value={}), \
              mock.patch.object(recorder, "fetch", return_value=1500), \
-             mock.patch.object(recorder.time, "sleep") as sleep, \
+             mock.patch.object(recorder.time, "sleep"), \
+             mock.patch.object(recorder, "feed_only") as feed, \
              mock.patch.object(recorder, "merge_and_push") as save:
             recorder.main()
-            self.assertGreaterEqual(sleep.call_args_list[0].args[0], 600)
+            self.assertEqual(feed.call_args.args[0], dt.datetime(2026, 11, 29, 13, 0, 5, tzinfo=recorder.KST))
             self.assertEqual(save.call_args.args[0], dt.date(2026, 11, 29))
             self.assertEqual(save.call_args.args[2], {780: 1500})
 
@@ -73,13 +128,12 @@ class RecordingTests(unittest.TestCase):
         with tempfile.NamedTemporaryFile("r", suffix=".txt") as out, \
              mock.patch.dict(os.environ, {"GITHUB_OUTPUT": out.name}), \
              mock.patch.object(recorder, "now_kst", return_value=early), \
-             mock.patch.object(recorder, "save_floor"), \
              mock.patch.object(recorder, "shows_on", return_value=[{"title": "낮 공연"}]), \
-             mock.patch.object(recorder.time, "sleep") as sleep, \
-             mock.patch.object(recorder, "fetch") as fetch:
+             mock.patch.object(recorder, "feed_only") as feed, \
+             mock.patch.object(recorder, "merge_and_push") as save:
             recorder.main()
-            fetch.assert_not_called()
-            self.assertEqual(sleep.call_args.args[0], recorder.WAIT_MAX * 60)
+            save.assert_not_called()
+            self.assertEqual(feed.call_args.args[0], early + dt.timedelta(minutes=recorder.WAIT_MAX))
             self.assertIn(f"next_minutes={recorder.CHAIN_MAX}", pathlib.Path(out.name).read_text())
 
     def test_all_failures_raise_and_partial_samples_are_saved(self):

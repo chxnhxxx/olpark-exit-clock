@@ -1,4 +1,5 @@
 """Record the park's live parking total once a minute on show days (Seoul time).
+At all other hours only the live feed (live.json on the `live` branch) is kept fresh, so a new screen can decide at once.
 
 Run by .github/workflows/record.yml every 30 minutes between 13:00 and 00:30 KST.
 Each run samples for up to RUN_MINUTES, then merges into records/YYYY-MM-DD.json
@@ -107,6 +108,48 @@ def push_live(tail, anchors=()):
     except Exception as e:
         _live_sha.pop("sha", None)
         print(f"미리 채움 저장 실패 {type(e).__name__}")
+
+
+def _gh(path, data=None, method=None):
+    token, repo = os.environ.get("GH_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
+    head = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+            "User-Agent": "olpark-exit-clock recorder", "Content-Type": "application/json"}
+    req = urllib.request.Request(f"https://api.github.com/repos/{repo}/{path}", method=method,
+                                 data=None if data is None else json.dumps(data).encode(), headers=head)
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.loads(r.read())
+
+
+def live_tail():
+    """The samples already published in live.json (last 30 min): a new run continues them instead of starting the
+    feed from one sample, so a screen opened right after a hand-over between runs still gets a 5-minute change."""
+    if os.environ.get("GITHUB_ACTIONS") != "true" or not os.environ.get("GH_TOKEN"):
+        return []
+    try:
+        import base64
+        doc = json.loads(base64.b64decode(_gh("contents/live.json?ref=live")["content"]))
+        now = time.time() * 1000
+        return [s for s in doc.get("samples", []) if isinstance(s, list) and len(s) == 2 and 0 <= now - s[0] < 30 * 60000]
+    except Exception:
+        return []
+
+
+def reset_live_branch():
+    """Once a day: replace the `live` branch with a single commit holding the current live.json. The feed commits
+    every 2 minutes all day, and nobody needs that history; this keeps the repository small until 2028."""
+    if os.environ.get("GITHUB_ACTIONS") != "true" or not os.environ.get("GH_TOKEN"):
+        return
+    try:
+        import base64
+        cur = _gh("contents/live.json?ref=live")
+        tree = _gh("git/trees", {"tree": [{"path": "live.json", "mode": "100644", "type": "blob",
+                                           "content": base64.b64decode(cur["content"]).decode()}]}, "POST")
+        commit = _gh("git/commits", {"message": "실시간 미리 채움 (하루 한 번 이력 정리)", "tree": tree["sha"], "parents": []}, "POST")
+        _gh("git/refs/heads/live", {"sha": commit["sha"], "force": True}, "PATCH")
+        _live_sha["sha"] = tree["tree"][0]["sha"]
+        print("live 브랜치 이력 정리")
+    except Exception as e:
+        print(f"live 브랜치 정리 실패 {type(e).__name__}")
 
 
 def morning_floor(day, old=None):
@@ -258,51 +301,83 @@ def save_floor(t):
     print("바닥값 저장 실패: push")
 
 
+def feed_only(until, why):
+    """Outside a show night's recording: keep live.json fresh all day (nothing is written to records/), so a screen
+    opened at any hour shows the last 5 minutes at once instead of waiting 5 minutes for its own samples.
+    Also takes the 05:00 morning floor and tidies the live branch once a day. Returns the time it stopped."""
+    print(f"{why}: {until:%m-%d %H:%M}까지 실시간 값만 2분마다 올립니다.")
+    tail, errors, floored, pushed = live_tail(), 0, False, False
+    t = now_kst()
+    while t < until:
+        if not floored and 5 <= t.hour < 8:
+            floored = True
+            try:
+                path = pathlib.Path("records/floor.json")
+                if not path.exists() or json.loads(path.read_text(encoding="utf-8")).get("day") != t.date().isoformat():
+                    save_floor(t)
+                    reset_live_branch()
+            except Exception as e:
+                print(f"바닥값 저장 실패 {type(e).__name__}")
+        try:
+            tail = [s for s in tail if t.timestamp() * 1000 - s[0] < 30 * 60000]
+            tail.append([int(t.timestamp() * 1000), fetch()])
+            if t.minute % 2 == 0 or not pushed:  # first sample at once: the hand-over gap stays short
+                push_live(tail)
+                pushed = True
+        except Exception as e:
+            errors += 1
+            print(f"{t:%H:%M} 실패 {type(e).__name__}")
+        time.sleep(max(0, 60 - time.time() % 60 + 1))
+        t = now_kst()
+    print(f"실시간 값만 올림: 실패 {errors}회")
+    return t
+
+
+def chain_next(minutes=None):
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+            out.write(f"next_minutes={minutes or CHAIN_MAX}\n")
+
+
 CHAIN_MAX = 330  # one job may run 6 h; leave room for checkout and push
 WAIT_MAX = 300  # a morning run waits at most this long for 13:00, then hands over to the next run
 
 
 def main():
-    start = launched = now_kst()
-    if 4 <= start.hour < 8:
-        try:  # a failed floor sample must not stop the wait for tonight's recording
-            save_floor(start)
-        except Exception as e:
-            print(f"바닥값 저장 실패 {type(e).__name__}")
+    start = launched = now_kst()  # the 05:00 morning floor is taken inside feed_only, which covers every morning
     day = record_day(start)
     stop = dt.datetime.combine(day + dt.timedelta(days=1), dt.time(0, 31), KST)
     if start >= stop:
         # Morning run (05:00 floor run, or a scheduled run that fired early): on a show day, wait for 13:00 and
         # start the night here, instead of hoping a scheduled run fires in the afternoon (they are often skipped).
         today = start.date()
-        if not playing_on(today) and os.environ.get("FORCE") != "1":
-            print("기록 시간 밖: 오늘은 공연이 없어 기다리지 않습니다.")
-            return
         open_at = dt.datetime.combine(today, dt.time(13, 0), KST)
+        if not playing_on(today) and os.environ.get("FORCE") != "1":
+            # No show today: keep the feed fresh until 13:00 (or this job's limit), then hand over.
+            feed_only(min(open_at, launched + dt.timedelta(minutes=CHAIN_MAX)), "기록 시간 밖, 오늘은 공연 없음")
+            return chain_next()
         wait = (open_at - now_kst()).total_seconds()
         if wait > WAIT_MAX * 60:
-            print(f"13:00까지 {int(wait // 60)}분: {WAIT_MAX}분 기다린 뒤 다음 실행으로 넘깁니다.")
-            time.sleep(WAIT_MAX * 60)
-            if os.environ.get("GITHUB_OUTPUT"):
-                with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-                    out.write(f"next_minutes={CHAIN_MAX}\n")
-            return
+            print(f"13:00까지 {int(wait // 60)}분: {WAIT_MAX}분 뒤 다음 실행으로 넘깁니다.")
+            feed_only(now_kst() + dt.timedelta(minutes=WAIT_MAX), "13:00 기록 전")
+            return chain_next()
         print(f"13:00까지 {max(0, int(wait // 60))}분 기다렸다가 기록을 시작합니다.")
-        time.sleep(max(0, wait) + 5)
+        feed_only(open_at + dt.timedelta(seconds=5), "13:00 기록 전")
         start = now_kst()
         day = record_day(start)
         stop = dt.datetime.combine(day + dt.timedelta(days=1), dt.time(0, 31), KST)
     shows = playing_on(day)
     if not shows and os.environ.get("FORCE") != "1":
         print(f"{day}: 올림픽공원 등록 공연 없음, 기록 안 함")
-        return
+        feed_only(min(stop, launched + dt.timedelta(minutes=CHAIN_MAX)), "공연 없는 날")
+        return chain_next()
     print(f"{day}: " + " / ".join(s["title"] for s in shows))
     save_forecast(day, shows)
     samples, errors = {}, 0
     old_path = pathlib.Path(f"records/{day.isoformat()}.json")
     known = {m: v for m, v in json.loads(old_path.read_text(encoding="utf-8")).get("samples", [])} if old_path.exists() else {}
     decisions = {}
-    tail = []
+    tail = live_tail()
     deadline = min(start + dt.timedelta(minutes=RUN_MINUTES), launched + dt.timedelta(minutes=CHAIN_MAX), stop)
     while True:
         t = now_kst()
@@ -312,7 +387,8 @@ def main():
         try:
             samples[m] = fetch()
             tail.append([int(t.timestamp() * 1000), samples[m]])
-            if m % 2 == 0:
+            tail = [s for s in tail if tail[-1][0] - s[0] < 30 * 60000]
+            if m % 2 == 0 or len(samples) == 1:
                 # 5-minute values of the whole night so far: a screen opened after a show's end can still find
                 # the count 30 min before that end (the range shown before the surge)
                 midnight = dt.datetime.combine(day, dt.time(), KST).timestamp() * 1000
@@ -328,10 +404,9 @@ def main():
     if samples:
         merge_and_push(day, shows, samples, decisions)
     # Chain the next run ourselves: GitHub's scheduled runs are often skipped, so a show night must not depend on them.
+    # After 00:30 the next run only keeps the live feed fresh until the next night.
     left = int((stop - t).total_seconds() // 60)  # t: last loop clock reading
-    if left > 5 and os.environ.get("GITHUB_OUTPUT"):
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-            out.write(f"next_minutes={min(left, CHAIN_MAX)}\n")
+    chain_next(min(left, CHAIN_MAX) if left > 5 else CHAIN_MAX)
     attempts = len(samples) + errors
     summary = f"주차 기록 {day}: 수집 {len(samples)}분 / 실패 {errors}회"
     if os.environ.get("GITHUB_STEP_SUMMARY"):
