@@ -21,11 +21,11 @@
 | 2026-10-24 | 우리금융아트홀 | 2026 심규선 단독 콘서트［SANCTUARY］ | 심규선 단독 콘서트: SANCTUARY | 1.00 | 150분 (인터미션 15분 포함) | 2시간 30분 |
 | 2026-12-31 | KSPO DOME | 2026 성시경 연말 콘서트 〈성시경〉 | 성시경 연말 콘서트: 성시경 | 1.00 | 120분 | 2시간 |
 | 2026-12-25 | 티켓링크 라이브 아레나 | 2026 CRUSH CONCERT [CRUSH H♥ | CRUSH CONCERT: CRUSH H♥UR | 1.00 | 120분 | 2시간 |
-| 2026-12-24 | KSPO DOME | 2026 THE BOYZ CONCERT : ZENE | THE BOYZ CONCERT: ZENERATION | 1.00 |  120분 | 2시간 |
 | 2026-12-24 | 올림픽홀 | 2026 박진영 콘서트 〈WET〉 | 박진영 콘서트: WET | 1.00 | (없음) | (없음) |
+| 2026-12-24 | KSPO DOME | 2026 THE BOYZ CONCERT : ZENE | THE BOYZ CONCERT: ZENERATION | 1.00 |  120분 | 2시간 |
+| 2026-12-18 | 올림픽홀 | 자우림 단독 콘서트 ［ MIDNIGHT EXPRES | 자우림 단독 콘서트: MIDNIGHT EXPRESS | 1.00 | 120분 | 2시간 |
 | 2026-12-18 | 티켓링크 라이브 아레나 | 2026 XIA Musical Concert wit | XIA Musical Concert with Orc | 1.00 | (없음) | 2시간 |
 | 2026-12-18 | KSPO DOME | 2026 DAY6 Special Concert ‘T | DAY6 Special Concert: The Pr | 1.00 | (없음) | (없음) |
-| 2026-12-18 | 올림픽홀 | 자우림 단독 콘서트 ［ MIDNIGHT EXPRES | 자우림 단독 콘서트: MIDNIGHT EXPRESS | 1.00 | 120분 | 2시간 |
 | 2026-12-12 | 티켓링크 라이브 아레나 | 최유리 콘서트 2026 : 머무름 ENCORE | 최유리 콘서트: 머무름 [서울 (앵콜) ] | 1.00 | 120분 | 2시간 |
 | 2026-12-12 | KSPO DOME | 2026 DAVICHI CONCERT 〈IN OUR | DAVICHI CONCERT: IN OUR SCEN | 1.00 | 120분 | 2시간 |
 | 2026-12-11 | 올림픽홀 | 2026 박지현 팬콘서트 〈멤버쉽 시즌2：2026  | 박지현 팬콘서트, 멤버쉽 시즌2: 박지현 어워즈 [ | 1.00 | 총 120분 | 2시간 |
