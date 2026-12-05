@@ -1,10 +1,9 @@
 name: 공연 밤 주차 기록
 on:
   schedule:
-    # 13:00~00:30 KST, every 30 minutes. Each run records ~40 minutes so delayed runs still overlap.
-    - cron: '0,30 4-15 * * *'
-    # 05:00 KST: one morning sample with the lots empty (queue floor for the app)
-    - cron: '0 20 * * *'
+    # Every 30 minutes, all day. Runs chain themselves, so these only restart the chain when a run was lost.
+    # Show nights 13:00~00:30 KST are recorded; at every other hour only live.json is kept fresh (and 05:00 floor).
+    - cron: '0,30 * * * *'
   workflow_dispatch:
     inputs:
       minutes:
