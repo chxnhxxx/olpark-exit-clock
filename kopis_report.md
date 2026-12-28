@@ -45,7 +45,7 @@
 - 2027-01-02~2027-01-03 올림픽홀 서은광 콘서트: LIGHTS ON [서울] (2시간)
 - 2027-01-02~2027-01-03 티켓링크 라이브 아레나 마마무 WORLD TOUR: 4WARD FINALE in SEOUL (러닝타임 없음)
 - 2027-01-15~2027-01-17 티켓링크 라이브 아레나 이준호 팬콘서트: Twilight (2시간 30분)
-- 2027-01-23~2027-01-24 올림픽홀 KC 2st Concert: KOLLECTIVE [서울] (러닝타임 없음)
+- 2027-01-22~2027-01-24 올림픽홀 KC 2st Concert: KOLLECTIVE [서울] (러닝타임 없음)
 - 2027-01-29~2027-01-31 KSPO DOME IVE WORLD TOUR: SHOW WHAT I AM (앵콜) (2시간)
 - 2027-02-13~2027-02-14 올림픽홀 LEE YOUNGJI WORLD TOUR: 2.0 [서울 (앵콜) ] (2시간)
 - 2027-02-20~2027-02-21 티켓링크 라이브 아레나 TAEYONG CONCERT, TY TRACK II – PA: JANG (러닝타임 없음)
